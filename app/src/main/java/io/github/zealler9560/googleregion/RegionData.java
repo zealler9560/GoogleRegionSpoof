@@ -287,6 +287,12 @@ public final class RegionData {
                 192, 168, 1, ipD, neighbors);
     }
 
+    /** 所选城市的伪装海拔（米）：按国家+城市哈希取 8~87 米；城市列表均为低地城市，自洽。 */
+    public static double altitudeFor(Country country, City city) {
+        int h = (country.id + "|alt|" + city.name).hashCode();
+        return 8.0 + (Math.abs(h) % 80);
+    }
+
     public static Country byId(String id) {
         if (id != null) {
             for (Country c : ALL) {

@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
         LinearLayout swTexts = new LinearLayout(this);
         swTexts.setOrientation(LinearLayout.VERTICAL);
         swTexts.addView(text("GPS 伪装", 15, theme.text, false));
-        swTexts.addView(text("开启后，目标应用读到的 GPS 坐标为所选城市", 12, theme.subText, false));
+        swTexts.addView(text("开启后，目标应用读到的位置为所选城市（经纬度/海拔/精度成套伪装）", 12, theme.subText, false));
         swRow.addView(swTexts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch sw = new Switch(this);

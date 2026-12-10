@@ -13,6 +13,7 @@ import java.util.TimeZone;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XSharedPreferences;
+import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
@@ -22,6 +23,9 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * 只改应用读到的客户端区域信号：TelephonyManager 的 SIM/网络国家与运营商、
  * Locale、TimeZone、Resources 的 Configuration、gsm.* 系统属性；
  * v1.1 起另有可选的 GPS 坐标伪装（默认关，设置里开启后才 hook Location）；
+ * v1.5 起 GPS 升级为字段级伪装（借鉴 Shadow/GlobalTraveling）：假值直接写进
+ * Location 对象本身（构造/set/监听回调三处下手），海拔/精度/速度成套自洽，
+ * getter 再叠 ±1 米微抖动，isFromMockProvider/isMock 恒 false；
  * v1.4 起有 WiFi 伪装（默认开）：WifiManager.getConnectionInfo 返回所选地区的
  * 一台家用路由器参数，且永远不为 null（其他模块把 WifiInfo 弄成 null 时，
  * 谷歌应用读 BSSID/速率会空指针闪退，本 hook 以最高优先级兜底修复），
@@ -268,24 +272,65 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     // ---------------- GPS（仅开关开启时） ----------------
 
+    /** 已注入过监听回调改写的类名，避免同一类被重复 hook。 */
+    private static final java.util.Set<String> GPS_LISTENER_HOOKED =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
     /**
-     * GPS 伪装：给所选城市坐标加一个按「包名+城市」哈希出的稳定小偏移
-     * （同设备同应用每次一致，约 ±130 米内），避免坐标精确落在市中心点上。
-     * hook 面：Location.getLatitude/getLongitude（所有 Location 对象读数改写）、
-     * LocationManager.getLastKnownLocation（返回构造的假 Location）。
+     * GPS 伪装 v1.5（借鉴 Shadow/GlobalTraveling 的字段级写法）：
+     * 不再只改 getter 读数，而是把假值写进 Location 对象本身——构造、set 复制、
+     * 监听回调到达前三处下手。这样 distanceTo 的计算、跨进程传递、GMS 融合定位
+     * 读到的都是同一套假坐标；getter 再叠 ±1 米微抖动模拟真实 GPS 噪声。
+     * 海拔/精度/速度成套自洽：精度约 4 米、速度 0（在家静止，与 WiFi 伪装的
+     * 居家场景一致）、海拔按城市哈希取低地值。基准坐标仍为所选城市 + 按
+     * 「包名+城市」哈希的稳定小偏移（约 ±130 米，同应用每次一致）。
+     * 不借鉴 Shadow 的清空基站/SIM 一套：那与本模块的运营商伪装正面冲突。
      */
     private void hookGps(ClassLoader cl, String packageName, RegionConfig.Resolved cfg) {
         int h = (packageName + "|" + cfg.city.name).hashCode();
         final double fakeLat = cfg.gpsLat + (((h & 0xFF) - 128) / 128.0) * 0.0012;
         final double fakeLng = cfg.gpsLng + ((((h >> 8) & 0xFF) - 128) / 128.0) * 0.0012;
+        final double fakeAlt = RegionData.altitudeFor(cfg.country, cfg.city);
 
+        final Class<?> locClass;
         try {
-            Class<?> locClass = XposedHelpers.findClass("android.location.Location", cl);
+            locClass = XposedHelpers.findClass("android.location.Location", cl);
+        } catch (Throwable t) {
+            return;
+        }
+
+        // 1) 对象级改写：Location 一出生 / 被 set 复制时就把假值写进字段
+        XC_MethodHook fixThis = new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                try {
+                    if (param.thisObject instanceof Location) {
+                        applyGpsFix((Location) param.thisObject, fakeLat, fakeLng, fakeAlt);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        try {
+            XposedHelpers.findAndHookConstructor(locClass, String.class, fixThis);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookConstructor(locClass, locClass, fixThis);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(locClass, "set", locClass, fixThis);
+        } catch (Throwable ignored) {
+        }
+
+        // 2) getter 层：坐标叠微抖动；精度/速度/海拔成套返回
+        try {
             XposedHelpers.findAndHookMethod(locClass, "getLatitude", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
-                        param.setResult(fakeLat);
+                        param.setResult(fakeLat + gpsJitter());
                     } catch (Throwable ignored) {
                     }
                 }
@@ -294,7 +339,34 @@ public class HookEntry implements IXposedHookLoadPackage {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
-                        param.setResult(fakeLng);
+                        param.setResult(fakeLng + gpsJitter());
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            XposedHelpers.findAndHookMethod(locClass, "getAccuracy", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        param.setResult(3.0f + (float) (Math.random() * 1.5));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            XposedHelpers.findAndHookMethod(locClass, "getSpeed", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        param.setResult(0.0f);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            XposedHelpers.findAndHookMethod(locClass, "getAltitude", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        param.setResult(fakeAlt);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -302,33 +374,158 @@ public class HookEntry implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
 
+        // 3) 模拟定位标记恒 false（老接口 + Android 12 的 isMock）
+        XC_MethodHook notMock = new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                try {
+                    param.setResult(false);
+                } catch (Throwable ignored) {
+                }
+            }
+        };
         try {
-            Class<?> lmClass = XposedHelpers.findClass("android.location.LocationManager", cl);
+            XposedHelpers.findAndHookMethod(locClass, "isFromMockProvider", notMock);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(locClass, "isMock", notMock);
+        } catch (Throwable ignored) {
+        }
+
+        final Class<?> lmClass;
+        try {
+            lmClass = XposedHelpers.findClass("android.location.LocationManager", cl);
+        } catch (Throwable t) {
+            return;
+        }
+
+        // 4) getLastKnownLocation：有结果就地改写，没有就造一个（不再让应用卡在"定位中"）
+        try {
             XposedHelpers.findAndHookMethod(lmClass, "getLastKnownLocation",
                     String.class, new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
-                                String provider = param.args != null && param.args.length > 0
-                                        && param.args[0] instanceof String
-                                        ? (String) param.args[0] : "gps";
-                                Location fake = new Location(provider);
-                                fake.setLatitude(fakeLat);
-                                fake.setLongitude(fakeLng);
-                                fake.setAccuracy(12f);
-                                fake.setTime(System.currentTimeMillis());
-                                try {
-                                    fake.setElapsedRealtimeNanos(
-                                            SystemClock.elapsedRealtimeNanos());
-                                } catch (Throwable ignored) {
+                                Object result = param.getResult();
+                                if (result instanceof Location) {
+                                    applyGpsFix((Location) result, fakeLat, fakeLng, fakeAlt);
+                                } else if (result == null) {
+                                    String provider = param.args != null && param.args.length > 0
+                                            && param.args[0] instanceof String
+                                            ? (String) param.args[0] : "gps";
+                                    Location fake = new Location(provider);
+                                    applyGpsFix(fake, fakeLat, fakeLng, fakeAlt);
+                                    param.setResult(fake);
                                 }
-                                param.setResult(fake);
                             } catch (Throwable ignored) {
                             }
                         }
                     });
         } catch (Throwable ignored) {
         }
+
+        // 5) 动态监听：回调到达前改写参数；注册瞬间先注入一个假定位防跳回真实坐标
+        try {
+            XposedBridge.hookAllMethods(lmClass, "requestLocationUpdates", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.args == null) {
+                            return;
+                        }
+                        for (Object arg : param.args) {
+                            if (arg instanceof android.location.LocationListener) {
+                                android.location.LocationListener listener =
+                                        (android.location.LocationListener) arg;
+                                hookGpsListenerClass(listener.getClass(),
+                                        fakeLat, fakeLng, fakeAlt);
+                                try {
+                                    Location fast = new Location("gps");
+                                    applyGpsFix(fast, fakeLat, fakeLng, fakeAlt);
+                                    listener.onLocationChanged(fast);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 给监听者的具体类挂 onLocationChanged 前置改写；同一类只挂一次。 */
+    private void hookGpsListenerClass(Class<?> clazz, final double lat,
+                                      final double lng, final double alt) {
+        if (clazz == null || !GPS_LISTENER_HOOKED.add(clazz.getName())) {
+            return;
+        }
+        try {
+            XposedHelpers.findAndHookMethod(clazz, "onLocationChanged",
+                    Location.class, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                if (param.args != null && param.args.length > 0
+                                        && param.args[0] instanceof Location) {
+                                    applyGpsFix((Location) param.args[0], lat, lng, alt);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 把一整套自洽的假定位写进 Location 对象本身（Shadow 的 applyLocationFix 写法）。 */
+    private void applyGpsFix(Location loc, double lat, double lng, double alt) {
+        if (loc == null) {
+            return;
+        }
+        try {
+            loc.setLatitude(lat);
+        } catch (Throwable ignored) {
+        }
+        try {
+            loc.setLongitude(lng);
+        } catch (Throwable ignored) {
+        }
+        try {
+            loc.setAccuracy(4.0f);
+        } catch (Throwable ignored) {
+        }
+        try {
+            loc.setSpeed(0.0f);
+        } catch (Throwable ignored) {
+        }
+        try {
+            loc.setAltitude(alt);
+        } catch (Throwable ignored) {
+        }
+        try {
+            loc.setProvider("gps");
+        } catch (Throwable ignored) {
+        }
+        try {
+            loc.setTime(System.currentTimeMillis());
+        } catch (Throwable ignored) {
+        }
+        try {
+            loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.setBooleanField(loc, "mIsFromMockProvider", false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** ±0.9 米左右的微抖动，模拟真实 GPS 读数噪声。 */
+    private double gpsJitter() {
+        return (Math.random() - 0.5) * 0.000016;
     }
 
     // ---------------- WiFi（v1.4，默认开） ----------------
