@@ -14,6 +14,7 @@ public final class RegionConfig {
     public static final String KEY_CARRIER_NUMERIC = "carrier_numeric"; // MCC+MNC
     public static final String KEY_CARRIER_NAME = "carrier_name";        // 运营商名
     public static final String KEY_GPS_ENABLED = "gps_enabled";          // GPS 伪装开关
+    public static final String KEY_WIFI_ENABLED = "wifi_enabled";        // WiFi 伪装开关（v1.4，默认开）
     public static final String KEY_GPS_CITY = "gps_city";                // GPS 城市名
     public static final String KEY_GPS_LAT = "gps_lat";                  // GPS 纬度（字符串存，避免 float 精度）
     public static final String KEY_GPS_LNG = "gps_lng";                  // GPS 经度
@@ -31,15 +32,20 @@ public final class RegionConfig {
         public final RegionData.Carrier carrier;
         public final RegionData.City city;
         public final boolean gpsEnabled;
+        public final boolean wifiEnabled;
+        public final RegionData.WifiProfile wifi;
         public final double gpsLat;
         public final double gpsLng;
 
         Resolved(RegionData.Country country, RegionData.Carrier carrier,
-                 RegionData.City city, boolean gpsEnabled, double gpsLat, double gpsLng) {
+                 RegionData.City city, boolean gpsEnabled, boolean wifiEnabled,
+                 double gpsLat, double gpsLng) {
             this.country = country;
             this.carrier = carrier;
             this.city = city;
             this.gpsEnabled = gpsEnabled;
+            this.wifiEnabled = wifiEnabled;
+            this.wifi = RegionData.wifiFor(country, city);
             this.gpsLat = gpsLat;
             this.gpsLng = gpsLng;
         }
@@ -51,6 +57,7 @@ public final class RegionConfig {
      */
     public static Resolved resolve(String countryId, String carrierNumeric,
                                    String gpsCityName, boolean gpsEnabled,
+                                   boolean wifiEnabled,
                                    String gpsLatStr, String gpsLngStr) {
         RegionData.Country country = RegionData.byId(countryId);
         RegionData.Carrier carrier = country.carrierByNumeric(carrierNumeric);
@@ -66,11 +73,11 @@ public final class RegionConfig {
             lat = city.lat;
             lng = city.lng;
         }
-        return new Resolved(country, carrier, city, gpsEnabled, lat, lng);
+        return new Resolved(country, carrier, city, gpsEnabled, wifiEnabled, lat, lng);
     }
 
-    /** 默认配置（美国 / T-Mobile / 纽约 / GPS 关）。 */
+    /** 默认配置（美国 / T-Mobile / 纽约 / GPS 关 / WiFi 开）。 */
     public static Resolved defaults() {
-        return resolve("us", null, null, false, null, null);
+        return resolve("us", null, null, false, true, null, null);
     }
 }

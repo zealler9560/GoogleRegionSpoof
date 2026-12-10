@@ -160,6 +160,133 @@ public final class RegionData {
                             "里约热内卢", -22.9068, -43.1729)),
     };
 
+    // ---------------- WiFi 伪装参数（v1.4） ----------------
+
+    /**
+     * 一台「所选国家+城市的家用路由器」的完整参数。
+     * 由国家 id + 城市名哈希确定性生成：同一地区下所有应用、每次读到的都是同一台，
+     * 参数之间自洽（厂商 OUI 的 BSSID、5GHz 频点、866Mbps 速率、内网 IP）。
+     */
+    public static final class WifiProfile {
+        public final String ssid;
+        public final String bssid;
+        public final String macAddress; // 本机随机 MAC（本地管理地址）
+        public final int linkSpeed;     // Mbps
+        public final int frequency;     // MHz
+        public final int rssi;          // dBm
+        public final int networkId;
+        public final int ipA, ipB, ipC, ipD;
+        public final Neighbor[] neighbors;
+
+        WifiProfile(String ssid, String bssid, String macAddress, int linkSpeed,
+                    int frequency, int rssi, int networkId,
+                    int ipA, int ipB, int ipC, int ipD, Neighbor[] neighbors) {
+            this.ssid = ssid;
+            this.bssid = bssid;
+            this.macAddress = macAddress;
+            this.linkSpeed = linkSpeed;
+            this.frequency = frequency;
+            this.rssi = rssi;
+            this.networkId = networkId;
+            this.ipA = ipA;
+            this.ipB = ipB;
+            this.ipC = ipC;
+            this.ipD = ipD;
+            this.neighbors = neighbors;
+        }
+
+        public byte[] ipBytes() {
+            return new byte[]{(byte) ipA, (byte) ipB, (byte) ipC, (byte) ipD};
+        }
+
+        /** WifiInfo.getIpAddress() 的 int 形式（首字节在低位）。 */
+        public int ipAddressInt() {
+            return ipA | (ipB << 8) | (ipC << 16) | (ipD << 24);
+        }
+    }
+
+    /** 扫描结果里的邻居热点。 */
+    public static final class Neighbor {
+        public final String ssid;
+        public final String bssid;
+        public final int level;
+        public final int frequency;
+
+        Neighbor(String ssid, String bssid, int level, int frequency) {
+            this.ssid = ssid;
+            this.bssid = bssid;
+            this.level = level;
+            this.frequency = frequency;
+        }
+    }
+
+    // 真实路由器厂商的 OUI（全球分配，非本地管理地址，看起来就是真路由器）
+    private static final String[] WIFI_OUIS = {
+            "50:C7:BF", "98:DA:C4", "EC:08:6B",   // TP-Link
+            "08:36:C9", "A0:63:91", "9C:3D:CF",   // NETGEAR
+            "04:D4:C4", "1C:87:2C", "AC:22:0B",   // ASUS
+            "00:14:BF", "C0:56:27",               // Linksys
+            "1C:7E:E5", "90:94:E4",               // D-Link
+    };
+
+    private static String hex2(int v) {
+        String s = Integer.toHexString(v & 0xFF).toUpperCase(java.util.Locale.US);
+        return s.length() < 2 ? "0" + s : s;
+    }
+
+    private static String hex4(int v) {
+        String s = Integer.toHexString(v & 0xFFFF).toUpperCase(java.util.Locale.US);
+        while (s.length() < 4) {
+            s = "0" + s;
+        }
+        return s;
+    }
+
+    private static String ssidFor(int h, int variant) {
+        switch (Math.abs(h + variant * 7) % 6) {
+            case 0:
+                return "NETGEAR" + (10 + Math.abs(h >> 3) % 89);
+            case 1:
+                return "TP-LINK_" + hex4(h >> 2);
+            case 2:
+                return "ASUS_" + hex4(h >> 5);
+            case 3:
+                return "Linksys" + (1000 + Math.abs(h >> 4) % 9000);
+            case 4:
+                return "HOME-" + hex4(h >> 6);
+            default:
+                return "D-Link-" + hex4(h >> 7);
+        }
+    }
+
+    private static String bssidFor(int h, int ouiIndex, int lastByteDelta) {
+        String oui = WIFI_OUIS[Math.abs(ouiIndex) % WIFI_OUIS.length];
+        return oui + ":" + hex2(h >> 8) + ":" + hex2(h >> 16)
+                + ":" + hex2((h >> 24) + lastByteDelta);
+    }
+
+    /** 由所选国家+城市确定性生成 WiFi 参数（与 GPS 的哈希偏移同一思路）。 */
+    public static WifiProfile wifiFor(Country country, City city) {
+        int h = (country.id + "|" + city.name).hashCode();
+        int a = Math.abs(h);
+        String ssid = ssidFor(h, 0);
+        String bssid = bssidFor(h, a % WIFI_OUIS.length, 0);
+        // 本机随机 MAC：首字节带本地管理位（02/06/0A/0E 开头）
+        String mac = hex2(0x02 + ((h >> 5) & 0x0C)) + ":" + hex2(h >> 3) + ":"
+                + hex2(h >> 11) + ":" + hex2(h >> 19) + ":" + hex2(h >> 6)
+                + ":" + hex2(h >> 14);
+        int ipD = 20 + a % 180;
+        Neighbor[] neighbors = {
+                // 同一台路由器的 2.4GHz 射频：同 SSID、BSSID 末位 +1、信号略弱
+                new Neighbor(ssid, bssidFor(h, a % WIFI_OUIS.length, 1), -62, 2437),
+                // 隔壁一台不相干的家用路由器
+                new Neighbor(ssidFor(h, 3), bssidFor(h ^ 0x5A5A, (a + 5) % WIFI_OUIS.length, 0),
+                        -78, 5745),
+        };
+        return new WifiProfile(ssid, bssid, mac, 866, 5180, -48, 2,
+                192, 168, 1, ipD, neighbors);
+    }
+
     public static Country byId(String id) {
         if (id != null) {
             for (Country c : ALL) {

@@ -21,7 +21,11 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *
  * 只改应用读到的客户端区域信号：TelephonyManager 的 SIM/网络国家与运营商、
  * Locale、TimeZone、Resources 的 Configuration、gsm.* 系统属性；
- * v1.1 起另有可选的 GPS 坐标伪装（默认关，设置里开启后才 hook Location）。
+ * v1.1 起另有可选的 GPS 坐标伪装（默认关，设置里开启后才 hook Location）；
+ * v1.4 起有 WiFi 伪装（默认开）：WifiManager.getConnectionInfo 返回所选地区的
+ * 一台家用路由器参数，且永远不为 null（其他模块把 WifiInfo 弄成 null 时，
+ * 谷歌应用读 BSSID/速率会空指针闪退，本 hook 以最高优先级兜底修复），
+ * getScanResults 一并换成同一台路由器及其邻居。
  * 不碰 IP、不碰网络流量。每个 hook 独立 try/catch，失败静默放行原结果，
  * 绝不因本模块让目标应用崩溃。
  */
@@ -44,6 +48,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookSystemProperties(cl, cfg);
         if (cfg.gpsEnabled) {
             hookGps(cl, lpparam.packageName, cfg);
+        }
+        if (cfg.wifiEnabled) {
+            hookWifi(cl, cfg);
         }
     }
 
@@ -75,6 +82,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                     prefs.getString(RegionConfig.KEY_CARRIER_NUMERIC, null),
                     prefs.getString(RegionConfig.KEY_GPS_CITY, null),
                     prefs.getBoolean(RegionConfig.KEY_GPS_ENABLED, false),
+                    prefs.getBoolean(RegionConfig.KEY_WIFI_ENABLED, true),
                     prefs.getString(RegionConfig.KEY_GPS_LAT, null),
                     prefs.getString(RegionConfig.KEY_GPS_LNG, null));
         } catch (Throwable t) {
@@ -319,6 +327,179 @@ public class HookEntry implements IXposedHookLoadPackage {
                             }
                         }
                     });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------- WiFi（v1.4，默认开） ----------------
+
+    /**
+     * WiFi 伪装：以最高优先级接管 WifiManager 的两个读数出口。
+     * after 钩子按优先级倒序执行，PRIORITY_HIGHEST 保证本模块最后发言：
+     * 其他模块（如位置模拟类）把 getConnectionInfo 的结果改成 null 时，
+     * 在这里换成构造的假 WifiInfo；结果非 null 时就地改写标识字段，
+     * 保留其余真实读数。getScanResults 整表换成假路由器 + 两个邻居，
+     * 与连接信息自洽。
+     */
+    private void hookWifi(ClassLoader cl, final RegionConfig.Resolved cfg) {
+        final RegionData.WifiProfile ap = cfg.wifi;
+        final Class<?> wm;
+        try {
+            wm = XposedHelpers.findClass("android.net.wifi.WifiManager", cl);
+        } catch (Throwable t) {
+            return;
+        }
+        try {
+            XposedHelpers.findAndHookMethod(wm, "getConnectionInfo",
+                    new XC_MethodHook(XC_MethodHook.PRIORITY_HIGHEST) {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                Object result = param.getResult();
+                                if (result == null) {
+                                    Object fake = buildFakeWifiInfo(ap);
+                                    if (fake != null) {
+                                        param.setResult(fake);
+                                    }
+                                } else {
+                                    mutateWifiInfo(result, ap);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(wm, "getScanResults",
+                    new XC_MethodHook(XC_MethodHook.PRIORITY_HIGHEST) {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                java.util.List<Object> fake = buildFakeScanResults(ap);
+                                if (fake != null) {
+                                    param.setResult(fake);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 构造一个字段完整的假 WifiInfo；构造失败返回 null（调用方放行原结果）。 */
+    private Object buildFakeWifiInfo(RegionData.WifiProfile ap) {
+        try {
+            Class<?> infoClass = Class.forName("android.net.wifi.WifiInfo");
+            Object info;
+            try {
+                java.lang.reflect.Constructor<?> ctor =
+                        infoClass.getDeclaredConstructor();
+                ctor.setAccessible(true);
+                info = ctor.newInstance();
+            } catch (Throwable t) {
+                // 反射构造被拦时用公开 Builder 兜底（字段不全，后续 mutate 再补）
+                Class<?> builderClass =
+                        Class.forName("android.net.wifi.WifiInfo$Builder");
+                Object b = builderClass.getDeclaredConstructor().newInstance();
+                b.getClass().getMethod("setSsid", byte[].class)
+                        .invoke(b, (Object) ap.ssid.getBytes("UTF-8"));
+                b.getClass().getMethod("setBssid", String.class).invoke(b, ap.bssid);
+                b.getClass().getMethod("setRssi", int.class).invoke(b, ap.rssi);
+                b.getClass().getMethod("setNetworkId", int.class)
+                        .invoke(b, ap.networkId);
+                info = b.getClass().getMethod("build").invoke(b);
+            }
+            mutateWifiInfo(info, ap);
+            return info;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 把 WifiInfo 的标识与关键读数改写成假路由器参数；每个字段独立 try/catch。 */
+    private void mutateWifiInfo(Object info, RegionData.WifiProfile ap) {
+        setObjQuiet(info, "mBSSID", ap.bssid);
+        setObjQuiet(info, "mMacAddress", ap.macAddress);
+        setIntQuiet(info, "mLinkSpeed", ap.linkSpeed);
+        setIntQuiet(info, "mTxLinkSpeed", ap.linkSpeed);
+        setIntQuiet(info, "mRxLinkSpeed", ap.linkSpeed);
+        setIntQuiet(info, "mFrequency", ap.frequency);
+        setIntQuiet(info, "mRssi", ap.rssi);
+        setIntQuiet(info, "mNetworkId", ap.networkId);
+        setIntQuiet(info, "mWifiStandard", 6); // WiFi 6，与 866Mbps 自洽
+        // SSID：Android 13+ 字段是 WifiSsid 对象，老版本是带引号的 String，两种都试
+        try {
+            Class<?> ssidClass = Class.forName("android.net.wifi.WifiSsid");
+            Object ssid = XposedHelpers.callStaticMethod(ssidClass, "fromBytes",
+                    ap.ssid.getBytes("UTF-8"));
+            XposedHelpers.setObjectField(info, "mSSID", ssid);
+        } catch (Throwable t) {
+            setObjQuiet(info, "mSSID", "\"" + ap.ssid + "\"");
+        }
+        try {
+            XposedHelpers.setObjectField(info, "mIpAddress",
+                    java.net.InetAddress.getByAddress(ap.ipBytes()));
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> ss = Class.forName("android.net.wifi.SupplicantState");
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            Object completed = Enum.valueOf((Class) ss, "COMPLETED");
+            XposedHelpers.setObjectField(info, "mSupplicantState", completed);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> ds = Class.forName("android.net.NetworkInfo$DetailedState");
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            Object connected = Enum.valueOf((Class) ds, "CONNECTED");
+            XposedHelpers.setObjectField(info, "mDetailedState", connected);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private java.util.List<Object> buildFakeScanResults(RegionData.WifiProfile ap) {
+        try {
+            Class<?> srClass = Class.forName("android.net.wifi.ScanResult");
+            java.util.List<Object> out = new java.util.ArrayList<>();
+            out.add(makeScanResult(srClass, ap.ssid, ap.bssid, ap.rssi, ap.frequency));
+            for (RegionData.Neighbor n : ap.neighbors) {
+                out.add(makeScanResult(srClass, n.ssid, n.bssid, n.level, n.frequency));
+            }
+            return out;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private Object makeScanResult(Class<?> srClass, String ssid, String bssid,
+                                  int level, int frequency) throws Exception {
+        Object sr = srClass.getDeclaredConstructor().newInstance();
+        XposedHelpers.setObjectField(sr, "SSID", ssid);
+        XposedHelpers.setObjectField(sr, "BSSID", bssid);
+        XposedHelpers.setObjectField(sr, "capabilities",
+                "[WPA2-PSK-CCMP][RSN-PSK-CCMP][ESS]");
+        XposedHelpers.setIntField(sr, "level", level);
+        XposedHelpers.setIntField(sr, "frequency", frequency);
+        try {
+            XposedHelpers.setLongField(sr, "timestamp",
+                    SystemClock.elapsedRealtime() * 1000L);
+        } catch (Throwable ignored) {
+        }
+        return sr;
+    }
+
+    private void setObjQuiet(Object target, String field, Object value) {
+        try {
+            XposedHelpers.setObjectField(target, field, value);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void setIntQuiet(Object target, String field, int value) {
+        try {
+            XposedHelpers.setIntField(target, field, value);
         } catch (Throwable ignored) {
         }
     }

@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
         root.addView(statusCard(cfg));
         root.addView(regionCard(cfg));
         root.addView(carrierSection(cfg));
+        root.addView(wifiCard(cfg));
         root.addView(gpsCard(cfg));
         root.addView(valuesPanel(cfg));
         root.addView(noteView());
@@ -254,6 +255,50 @@ public class MainActivity extends Activity {
         return withTopMargin(card, 12);
     }
 
+    private View wifiCard(final RegionConfig.Resolved cfg) {
+        LinearLayout card = card();
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(text("📶 WiFi", 15, theme.text, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView ssid = text(cfg.wifi.ssid, 15, theme.accent, true);
+        ssid.setPadding(dp(8), dp(4), dp(0), dp(4));
+        row.addView(ssid);
+        card.addView(row);
+
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.topMargin = dp(12);
+        LinearLayout swTexts = new LinearLayout(this);
+        swTexts.setOrientation(LinearLayout.VERTICAL);
+        swTexts.addView(text("WiFi 伪装", 15, theme.text, false));
+        swTexts.addView(text("开启后，目标应用读到的 WiFi 连接与扫描结果为所选地区的家用路由器；"
+                + "且 WifiInfo 永远不为 null，可避免个别模块将其弄空时谷歌应用闪退",
+                12, theme.subText, false));
+        swRow.addView(swTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(cfg.wifiEnabled);
+        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
+                Prefs.saveWifiEnabled(MainActivity.this, checked);
+                Toast.makeText(MainActivity.this, checked
+                        ? "WiFi 伪装已开启：请强停目标应用后生效"
+                        : "WiFi 伪装已关闭", Toast.LENGTH_SHORT).show();
+                refresh();
+            }
+        });
+        swRow.addView(sw);
+        card.addView(swRow, swLp);
+        return withTopMargin(card, 12);
+    }
+
     private View valuesPanel(final RegionConfig.Resolved cfg) {
         LinearLayout card = card();
         LinearLayout header = new LinearLayout(this);
@@ -273,6 +318,12 @@ public class MainActivity extends Activity {
             sb.append("语言 / 地区      ").append(cfg.country.language)
                     .append('_').append(cfg.country.localeCountry).append('\n');
             sb.append("时区                 ").append(cfg.country.timeZoneId).append('\n');
+            sb.append("WiFi SSID        ").append(cfg.wifiEnabled ? cfg.wifi.ssid : "未开启").append('\n');
+            if (cfg.wifiEnabled) {
+                sb.append("WiFi BSSID      ").append(cfg.wifi.bssid).append('\n');
+                sb.append("WiFi 速率        ").append(cfg.wifi.linkSpeed)
+                        .append(" Mbps（5 GHz · ").append(cfg.wifi.frequency).append(" MHz）\n");
+            }
             sb.append("GPS 位置          ").append(cfg.gpsEnabled
                     ? cfg.city.name + "（" + cfg.gpsLat + ", " + cfg.gpsLng + "）"
                     : "未开启");
@@ -294,9 +345,12 @@ public class MainActivity extends Activity {
     }
 
     private View noteView() {
-        TextView note = text("说明：本模块只伪装应用读到的区域信号（SIM/网络国家、运营商、语言、时区），"
+        TextView note = text("说明：本模块只伪装应用读到的区域信号（SIM/网络国家、运营商、语言、时区、WiFi），"
                 + "不改变 IP 出口，IP 请配合代理使用。切换国家/运营商后：强停对应的谷歌应用；"
                 + "Play 商店还需清一次缓存才生效。\n"
+                + "WiFi 伪装默认开启：目标应用读到的连接信息与附近热点列表都会换成所选地区的"
+                + "家用路由器参数，且保证 WifiInfo 不为 null——其他模块（如位置模拟）把 WiFi "
+                + "信息弄空导致谷歌应用闪退时，此功能可一并解决。\n"
                 + "⚠ GPS 伪装风险：在 GMS 等系统级应用里伪装 GPS，可能让依赖定位的谷歌服务"
                 + "（如时间线、查找设备、基于位置的提醒）行为异常；不需要时请保持关闭。",
                 12, theme.subText, false);
