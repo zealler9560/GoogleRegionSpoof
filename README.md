@@ -182,7 +182,7 @@ source ~/workspace/android-tools/env.sh   # JDK 17 + Android SDK 35（或等价�
 - [Ackites/Nrfr](https://github.com/Ackites/Nrfr)：免 Root 的 SIM 国家码修改工具，
   用 Shizuku 调用系统 `ICarrierConfigLoader` 覆写运营商配置。本项目借鉴了它的
   「国家 → 运营商」预设组织方式。详见 [docs/学习笔记.md](docs/学习笔记.md)。
-- [Shadow（cokeenet/GlobalTraveling）](https://github.com/cokeenet/GlobalTraveling)：
+- [Shadow（Qeccentric/GlobalTraveling）](https://github.com/Qeccentric/GlobalTraveling)：
   LSPosed 定位伪装模块。v1.5 的 GPS 字段级写法（写 `Location` 字段、监听注入、
   mock 标志处理）借鉴了它的思路；它的基站/SIM 清空与假基站本项目未采用。
 - [GlobalKit（com.tiktok.unlocker）](https://github.com/Xposed-Modules-Repo/com.tiktok.unlocker)：
