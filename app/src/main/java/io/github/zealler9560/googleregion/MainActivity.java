@@ -218,7 +218,7 @@ public class MainActivity extends Activity {
         row.addView(text("🌐 语言与时区", 15, theme.text, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView lang = text(cfg.localeEnabled
-                        ? cfg.country.language + "_" + cfg.country.localeCountry : "跟随系统",
+                        ? cfg.effectiveLocaleTag() : "跟随系统",
                 15, theme.accent, true);
         lang.setPadding(dp(8), dp(4), dp(0), dp(4));
         row.addView(lang);
@@ -233,8 +233,8 @@ public class MainActivity extends Activity {
         LinearLayout swTexts = new LinearLayout(this);
         swTexts.setOrientation(LinearLayout.VERTICAL);
         swTexts.addView(text("语言伪装", 15, theme.text, false));
-        swTexts.addView(text("开启后，目标应用读到的语言随所选地区（如选新加坡界面变英文）；"
-                + "关掉则界面语言保持系统原样，只伪装 SIM/运营商/时区。"
+        swTexts.addView(text("开启后，目标应用读到的语言为下方所选（默认跟随地区，也可手动选其他语言，"
+                + "如新加坡选中文、美国选西班牙语）；关掉则界面语言保持系统原样，只伪装 SIM/运营商/时区。"
                 + "Gemini 已内置豁免，不受此开关影响、不会黑屏闪烁",
                 12, theme.subText, false));
         swRow.addView(swTexts, new LinearLayout.LayoutParams(0,
@@ -254,6 +254,32 @@ public class MainActivity extends Activity {
         });
         swRow.addView(sw);
         card.addView(swRow, swLp);
+
+        LinearLayout langRow = new LinearLayout(this);
+        langRow.setOrientation(LinearLayout.HORIZONTAL);
+        langRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        langLp.topMargin = dp(12);
+        LinearLayout langTexts = new LinearLayout(this);
+        langTexts.setOrientation(LinearLayout.VERTICAL);
+        langTexts.addView(text("伪装语言", 15, theme.text, false));
+        langTexts.addView(text(cfg.localeTag.length() == 0
+                        ? "当前：跟随地区（" + cfg.effectiveLocaleTag() + "）"
+                        : "当前：" + localeLabel(cfg.localeTag) + "（" + cfg.localeTag + "），与地区独立",
+                12, theme.subText, false));
+        langRow.addView(langTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView langChange = text("更改", 15, theme.accent, true);
+        langChange.setPadding(dp(12), dp(8), dp(4), dp(8));
+        langChange.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLocalePicker(cfg);
+            }
+        });
+        langRow.addView(langChange);
+        card.addView(langRow, langLp);
 
         LinearLayout tzRow = new LinearLayout(this);
         tzRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -506,6 +532,70 @@ public class MainActivity extends Activity {
     }
 
     // ---------------- 选择弹窗 ----------------
+
+    /** 可选伪装语言：标签 + 标签值（lang_COUNTRY）。含多语言国家的主要语言。 */
+    private static final String[][] LOCALES = {
+            {"简体中文（中国）", "zh_CN"}, {"繁体中文（台湾）", "zh_TW"},
+            {"繁体中文（香港）", "zh_HK"}, {"中文（新加坡）", "zh_SG"},
+            {"中文（美国）", "zh_US"}, {"English (US)", "en_US"},
+            {"English (UK)", "en_GB"}, {"English (Singapore)", "en_SG"},
+            {"English (India)", "en_IN"}, {"English (Australia)", "en_AU"},
+            {"English (Canada)", "en_CA"}, {"Español (US)", "es_US"},
+            {"Español (España)", "es_ES"}, {"Español (México)", "es_MX"},
+            {"日本語", "ja_JP"}, {"한국어", "ko_KR"},
+            {"हिन्दी (India)", "hi_IN"}, {"தமிழ் (India)", "ta_IN"},
+            {"తెలుగు (India)", "te_IN"}, {"বাংলা (India)", "bn_IN"},
+            {"मराठी (India)", "mr_IN"}, {"ਪੰਜਾਬੀ (India)", "pa_IN"},
+            {"Bahasa Melayu (Singapore)", "ms_SG"}, {"தமிழ் (Singapore)", "ta_SG"},
+            {"Deutsch", "de_DE"}, {"Français", "fr_FR"},
+            {"Français (Canada)", "fr_CA"}, {"Português (Brasil)", "pt_BR"},
+            {"Русский", "ru_RU"}, {"العربية (مصر)", "ar_EG"},
+            {"العربية (السعودية)", "ar_SA"}, {"Türkçe", "tr_TR"},
+            {"ไทย", "th_TH"}, {"Tiếng Việt", "vi_VN"},
+            {"Bahasa Indonesia", "id_ID"}, {"Italiano", "it_IT"},
+            {"Nederlands", "nl_NL"}, {"Polski", "pl_PL"},
+            {"Українська", "uk_UA"}, {"اردو", "ur_PK"},
+    };
+
+    private String localeLabel(String tag) {
+        for (String[] e : LOCALES) {
+            if (e[1].equals(tag)) {
+                return e[0];
+            }
+        }
+        return tag;
+    }
+
+    private void showLocalePicker(final RegionConfig.Resolved cfg) {
+        final String[] labels = new String[LOCALES.length + 1];
+        final String[] tags = new String[LOCALES.length + 1];
+        labels[0] = "跟随地区（当前 " + cfg.country.language + "_"
+                + cfg.country.localeCountry + "）";
+        tags[0] = "";
+        int checked = 0;
+        for (int i = 0; i < LOCALES.length; i++) {
+            labels[i + 1] = LOCALES[i][0] + "  " + LOCALES[i][1];
+            tags[i + 1] = LOCALES[i][1];
+            if (LOCALES[i][1].equals(cfg.localeTag)) {
+                checked = i + 1;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择伪装语言")
+                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        Prefs.saveLocaleTag(MainActivity.this, tags[which]);
+                        dialog.dismiss();
+                        Toast.makeText(MainActivity.this,
+                                "伪装语言已保存：请强停目标应用后生效",
+                                Toast.LENGTH_SHORT).show();
+                        refresh();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
 
     private void showCountryPicker() {
         final List<RegionData.Country> filtered = new ArrayList<>();

@@ -61,7 +61,8 @@ public final class Prefs {
                 sp.getBoolean(RegionConfig.KEY_TIMEZONE_ENABLED, true),
                 sp.getBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
                 sp.getString(RegionConfig.KEY_GPS_LAT, null),
-                sp.getString(RegionConfig.KEY_GPS_LNG, null));
+                sp.getString(RegionConfig.KEY_GPS_LNG, null),
+                sp.getString(RegionConfig.KEY_LOCALE_TAG, ""));
     }
 
     /** 切国家：运营商重置为该国第一家、GPS 城市重置为首都。 */
@@ -106,6 +107,14 @@ public final class Prefs {
     public static void saveLocaleEnabled(Context ctx, boolean enabled) {
         get(ctx).edit()
                 .putBoolean(RegionConfig.KEY_LOCALE_ENABLED, enabled)
+                .commit();
+        makeWorldReadable(ctx);
+    }
+
+    /** 保存伪装语言（空串=跟随地区）。 */
+    public static void saveLocaleTag(Context ctx, String tag) {
+        get(ctx).edit()
+                .putString(RegionConfig.KEY_LOCALE_TAG, tag == null ? "" : tag)
                 .commit();
         makeWorldReadable(ctx);
     }

@@ -16,6 +16,7 @@ public final class RegionConfig {
     public static final String KEY_GPS_ENABLED = "gps_enabled";          // GPS 伪装开关
     public static final String KEY_WIFI_ENABLED = "wifi_enabled";        // WiFi 伪装开关（v1.4，默认开）
     public static final String KEY_LOCALE_ENABLED = "locale_enabled";    // 语言伪装开关（v1.6，默认开；关掉则界面语言保持系统原样）
+    public static final String KEY_LOCALE_TAG = "locale_tag";            // 伪装语言（v1.7）：空=跟随所选地区；否则形如 "zh_SG"/"en_US"，与地区解耦
     public static final String KEY_TIMEZONE_ENABLED = "timezone_enabled"; // 时区伪装开关（v1.6，默认开；时区随所选城市）
     public static final String KEY_ENV_PURIFY_ENABLED = "env_purify_enabled"; // GMS 环境净化开关（v1.6，默认关）
     public static final String KEY_GPS_CITY = "gps_city";                // GPS 城市名
@@ -37,6 +38,7 @@ public final class RegionConfig {
         public final boolean gpsEnabled;
         public final boolean wifiEnabled;
         public final boolean localeEnabled;
+        public final String localeTag; // 空串=跟随地区
         public final boolean timezoneEnabled;
         public final boolean envPurifyEnabled;
         public final String timeZoneId; // 生效时区（城市级，v1.6）
@@ -47,19 +49,38 @@ public final class RegionConfig {
         Resolved(RegionData.Country country, RegionData.Carrier carrier,
                  RegionData.City city, boolean gpsEnabled, boolean wifiEnabled,
                  boolean localeEnabled, boolean timezoneEnabled,
-                 boolean envPurifyEnabled, double gpsLat, double gpsLng) {
+                                   boolean envPurifyEnabled, double gpsLat, double gpsLng,
+                                   String localeTag) {
             this.country = country;
             this.carrier = carrier;
             this.city = city;
             this.gpsEnabled = gpsEnabled;
             this.wifiEnabled = wifiEnabled;
             this.localeEnabled = localeEnabled;
+            this.localeTag = localeTag == null ? "" : localeTag.trim();
             this.timezoneEnabled = timezoneEnabled;
             this.envPurifyEnabled = envPurifyEnabled;
             this.timeZoneId = city.timeZoneId != null ? city.timeZoneId : country.timeZoneId;
             this.wifi = RegionData.wifiFor(country, city);
             this.gpsLat = gpsLat;
             this.gpsLng = gpsLng;
+        }
+
+        /** 生效语言标签：手动选了就用手动的，否则跟随所选地区。 */
+        public String effectiveLocaleTag() {
+            if (localeTag.length() > 0) {
+                return localeTag;
+            }
+            return country.language + "_" + country.localeCountry;
+        }
+
+        public java.util.Locale toLocale() {
+            String tag = effectiveLocaleTag();
+            int i = tag.indexOf('_');
+            if (i > 0) {
+                return new java.util.Locale(tag.substring(0, i), tag.substring(i + 1));
+            }
+            return new java.util.Locale(tag);
         }
     }
 
@@ -71,7 +92,7 @@ public final class RegionConfig {
                                    String gpsCityName, boolean gpsEnabled,
                                    boolean wifiEnabled, boolean localeEnabled,
                                    boolean timezoneEnabled, boolean envPurifyEnabled,
-                                   String gpsLatStr, String gpsLngStr) {
+                                   String gpsLatStr, String gpsLngStr, String localeTag) {
         RegionData.Country country = RegionData.byId(countryId);
         RegionData.Carrier carrier = country.carrierByNumeric(carrierNumeric);
         RegionData.City city = country.cityByName(gpsCityName);
@@ -87,11 +108,11 @@ public final class RegionConfig {
             lng = city.lng;
         }
         return new Resolved(country, carrier, city, gpsEnabled, wifiEnabled,
-                localeEnabled, timezoneEnabled, envPurifyEnabled, lat, lng);
+                localeEnabled, timezoneEnabled, envPurifyEnabled, lat, lng, localeTag);
     }
 
     /** 默认配置（美国 / T-Mobile / 纽约 / GPS 关 / WiFi 开 / 语言开 / 时区开 / 净化关）。 */
     public static Resolved defaults() {
-        return resolve("us", null, null, false, true, true, true, false, null, null);
+        return resolve("us", null, null, false, true, true, true, false, null, null, "");
     }
 }

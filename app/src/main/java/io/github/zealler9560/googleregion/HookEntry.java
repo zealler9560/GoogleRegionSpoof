@@ -119,7 +119,8 @@ public class HookEntry implements IXposedHookLoadPackage {
                     prefs.getBoolean(RegionConfig.KEY_TIMEZONE_ENABLED, true),
                     prefs.getBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
                     prefs.getString(RegionConfig.KEY_GPS_LAT, null),
-                    prefs.getString(RegionConfig.KEY_GPS_LNG, null));
+                    prefs.getString(RegionConfig.KEY_GPS_LNG, null),
+                    prefs.getString(RegionConfig.KEY_LOCALE_TAG, ""));
         } catch (Throwable t) {
             return RegionConfig.defaults();
         }
@@ -253,7 +254,7 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     private void hookLocaleAndConfiguration(ClassLoader cl,
                                             final RegionConfig.Resolved cfg) {
-        final Locale primary = cfg.country.toLocale();
+        final Locale primary = cfg.toLocale();
         final LocaleList fakeList = buildLocaleList(primary);
         try {
             XposedHelpers.findAndHookMethod(Locale.class, "getDefault", new XC_MethodHook() {
