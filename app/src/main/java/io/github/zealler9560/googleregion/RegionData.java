@@ -380,14 +380,64 @@ public final class RegionData {
         }
     }
 
-    // 真实路由器厂商的 OUI（全球分配，非本地管理地址，看起来就是真路由器）
-    private static final String[] WIFI_OUIS = {
-            "50:C7:BF", "98:DA:C4", "EC:08:6B",   // TP-Link
-            "08:36:C9", "A0:63:91", "9C:3D:CF",   // NETGEAR
-            "04:D4:C4", "1C:87:2C", "AC:22:0B",   // ASUS
-            "00:14:BF", "C0:56:27",               // Linksys
-            "1C:7E:E5", "90:94:E4",               // D-Link
+    /** 路由器品牌预设：SSID 命名风格 + 该厂商真实 OUI + 默认网段，成套自洽。 */
+    public static final class WifiBrand {
+        public final String id;
+        public final String label;
+        final String[] ouis;
+        final int subnet; // 192.168.<subnet>.x
+
+        WifiBrand(String id, String label, int subnet, String... ouis) {
+            this.id = id;
+            this.label = label;
+            this.subnet = subnet;
+            this.ouis = ouis;
+        }
+
+        String ssidFor(int h) {
+            switch (id) {
+                case "asus": return "ASUS_" + hex4(h >> 5);
+                case "netgear": return "NETGEAR" + (10 + Math.abs(h >> 3) % 89);
+                case "tplink": return "TP-LINK_" + hex4(h >> 2);
+                case "linksys": return "Linksys" + (1000 + Math.abs(h >> 4) % 9000);
+                case "dlink": return "D-Link-" + hex4(h >> 7);
+                case "xiaomi": return "Xiaomi_" + hex4(h >> 3);
+                case "huawei": return "HUAWEI-" + hex4(h >> 4);
+                case "google": return "HomeWiFi-" + hex2(h >> 6);
+                case "fritz": return "FRITZ!Box 7590 " + hex2(h >> 5);
+                case "buffalo": return "Buffalo-G-" + hex4(h >> 3);
+                case "unifi": return "UniFi-" + hex4(h >> 6);
+                case "mikrotik": return "MikroTik-" + hex4(h >> 2) + hex2(h >> 9);
+                default: return "HOME-" + hex4(h >> 6);
+            }
+        }
+    }
+
+    public static final WifiBrand[] WIFI_BRANDS = {
+            new WifiBrand("asus", "ASUS 华硕", 50, "04:D4:C4", "1C:87:2C", "AC:22:0B"),
+            new WifiBrand("netgear", "NETGEAR 网件", 1, "08:36:C9", "A0:63:91", "9C:3D:CF"),
+            new WifiBrand("tplink", "TP-Link", 0, "50:C7:BF", "98:DA:C4", "EC:08:6B"),
+            new WifiBrand("linksys", "Linksys", 1, "00:14:BF", "C0:56:27"),
+            new WifiBrand("dlink", "D-Link", 0, "1C:7E:E5", "90:94:E4"),
+            new WifiBrand("xiaomi", "Xiaomi 小米", 31, "64:09:80", "28:6C:07", "50:D2:F5"),
+            new WifiBrand("huawei", "Huawei 华为", 3, "00:18:82", "48:DB:50"),
+            new WifiBrand("google", "Google Nest Wifi", 86, "F4:F5:D8", "54:60:09"),
+            new WifiBrand("fritz", "FRITZ!Box (AVM)", 178, "00:04:0E", "3C:A6:2F"),
+            new WifiBrand("buffalo", "Buffalo 巴比禄", 11, "84:AF:EC", "00:16:01"),
+            new WifiBrand("unifi", "Ubiquiti UniFi", 1, "24:5A:4C", "F0:9F:C2"),
+            new WifiBrand("mikrotik", "MikroTik", 88, "4C:5E:0C", "48:8F:5A"),
     };
+
+    public static WifiBrand wifiBrandById(String id) {
+        if (id != null) {
+            for (WifiBrand b : WIFI_BRANDS) {
+                if (b.id.equals(id)) {
+                    return b;
+                }
+            }
+        }
+        return null; // null = 自动（按地区哈希选品牌）
+    }
 
     private static String hex2(int v) {
         String s = Integer.toHexString(v & 0xFF).toUpperCase(java.util.Locale.US);
@@ -402,49 +452,42 @@ public final class RegionData {
         return s;
     }
 
-    private static String ssidFor(int h, int variant) {
-        switch (Math.abs(h + variant * 7) % 6) {
-            case 0:
-                return "NETGEAR" + (10 + Math.abs(h >> 3) % 89);
-            case 1:
-                return "TP-LINK_" + hex4(h >> 2);
-            case 2:
-                return "ASUS_" + hex4(h >> 5);
-            case 3:
-                return "Linksys" + (1000 + Math.abs(h >> 4) % 9000);
-            case 4:
-                return "HOME-" + hex4(h >> 6);
-            default:
-                return "D-Link-" + hex4(h >> 7);
-        }
-    }
-
-    private static String bssidFor(int h, int ouiIndex, int lastByteDelta) {
-        String oui = WIFI_OUIS[Math.abs(ouiIndex) % WIFI_OUIS.length];
+    private static String bssidFor(int h, WifiBrand brand, int lastByteDelta) {
+        String oui = brand.ouis[Math.abs(h) % brand.ouis.length];
         return oui + ":" + hex2(h >> 8) + ":" + hex2(h >> 16)
                 + ":" + hex2((h >> 24) + lastByteDelta);
     }
 
-    /** 由所选国家+城市确定性生成 WiFi 参数（与 GPS 的哈希偏移同一思路）。 */
-    public static WifiProfile wifiFor(Country country, City city) {
+    /**
+     * 由所选国家+城市确定性生成 WiFi 参数。brandId 空=自动选品牌；
+     * customSsid 非空时 SSID 用自定义名（OUI/网段仍按所选或自动品牌成套）。
+     */
+    public static WifiProfile wifiFor(Country country, City city,
+                                      String brandId, String customSsid) {
         int h = (country.id + "|" + city.name).hashCode();
         int a = Math.abs(h);
-        String ssid = ssidFor(h, 0);
-        String bssid = bssidFor(h, a % WIFI_OUIS.length, 0);
+        WifiBrand brand = wifiBrandById(brandId);
+        if (brand == null) {
+            brand = WIFI_BRANDS[a % WIFI_BRANDS.length];
+        }
+        String ssid = customSsid != null && customSsid.trim().length() > 0
+                ? customSsid.trim() : brand.ssidFor(h);
+        String bssid = bssidFor(h, brand, 0);
         // 本机随机 MAC：首字节带本地管理位（02/06/0A/0E 开头）
         String mac = hex2(0x02 + ((h >> 5) & 0x0C)) + ":" + hex2(h >> 3) + ":"
                 + hex2(h >> 11) + ":" + hex2(h >> 19) + ":" + hex2(h >> 6)
                 + ":" + hex2(h >> 14);
         int ipD = 20 + a % 180;
+        WifiBrand neighborBrand = WIFI_BRANDS[(a + 5) % WIFI_BRANDS.length];
         Neighbor[] neighbors = {
                 // 同一台路由器的 2.4GHz 射频：同 SSID、BSSID 末位 +1、信号略弱
-                new Neighbor(ssid, bssidFor(h, a % WIFI_OUIS.length, 1), -62, 2437),
-                // 隔壁一台不相干的家用路由器
-                new Neighbor(ssidFor(h, 3), bssidFor(h ^ 0x5A5A, (a + 5) % WIFI_OUIS.length, 0),
-                        -78, 5745),
+                new Neighbor(ssid, bssidFor(h, brand, 1), -62, 2437),
+                // 隔壁一台不相干的家用路由器（另一品牌，成套参数）
+                new Neighbor(neighborBrand.ssidFor(h ^ 0x5A5A),
+                        bssidFor(h ^ 0x5A5A, neighborBrand, 0), -78, 5745),
         };
         return new WifiProfile(ssid, bssid, mac, 866, 5180, -48, 2,
-                192, 168, 1, ipD, neighbors);
+                192, 168, brand.subnet, ipD, neighbors);
     }
 
     /** 所选城市的伪装海拔（米）：按国家+城市哈希取 8~87 米；城市列表均为低地城市，自洽。 */

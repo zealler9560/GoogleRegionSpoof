@@ -499,6 +499,36 @@ public class MainActivity extends Activity {
         });
         swRow.addView(sw);
         card.addView(swRow, swLp);
+
+        LinearLayout brandRow = new LinearLayout(this);
+        brandRow.setOrientation(LinearLayout.HORIZONTAL);
+        brandRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brandLp.topMargin = dp(12);
+        LinearLayout brandTexts = new LinearLayout(this);
+        brandTexts.setOrientation(LinearLayout.VERTICAL);
+        brandTexts.addView(text("路由器品牌", 15, theme.text, false));
+        RegionData.WifiBrand picked = RegionData.wifiBrandById(cfg.wifiBrandId);
+        brandTexts.addView(text(cfg.wifiCustomSsid.length() > 0
+                        ? "当前：自定义 SSID「" + cfg.wifiCustomSsid + "」"
+                                + (picked != null ? "（" + picked.label + " 参数）" : "（自动品牌参数）")
+                        : picked != null
+                                ? "当前：" + picked.label + "（SSID/OUI/网段成套）"
+                                : "当前：自动（按地区选品牌，SSID/OUI/网段成套）",
+                12, theme.subText, false));
+        brandRow.addView(brandTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView brandChange = text("更改", 15, theme.accent, true);
+        brandChange.setPadding(dp(12), dp(8), dp(4), dp(8));
+        brandChange.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showWifiBrandPicker(cfg);
+            }
+        });
+        brandRow.addView(brandChange);
+        card.addView(brandRow, brandLp);
         return withTopMargin(card, 12);
     }
 
@@ -939,6 +969,79 @@ public class MainActivity extends Activity {
             }
         });
         dialog.show();
+    }
+
+
+    private void showWifiBrandPicker(final RegionConfig.Resolved cfg) {
+        final String[] labels = new String[RegionData.WIFI_BRANDS.length + 2];
+        final String[] ids = new String[RegionData.WIFI_BRANDS.length + 2];
+        labels[0] = "自动（按地区选品牌）";
+        ids[0] = "";
+        int checked = cfg.wifiCustomSsid.length() > 0 ? labels.length - 1 : 0;
+        for (int i = 0; i < RegionData.WIFI_BRANDS.length; i++) {
+            RegionData.WifiBrand b = RegionData.WIFI_BRANDS[i];
+            labels[i + 1] = b.label;
+            ids[i + 1] = b.id;
+            if (cfg.wifiCustomSsid.length() == 0 && b.id.equals(cfg.wifiBrandId)) {
+                checked = i + 1;
+            }
+        }
+        labels[labels.length - 1] = "自定义 SSID…";
+        ids[ids.length - 1] = null;
+        new AlertDialog.Builder(this)
+                .setTitle("选择路由器品牌")
+                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        dialog.dismiss();
+                        if (ids[which] == null) {
+                            showCustomSsidDialog(cfg);
+                        } else {
+                            Prefs.saveWifiBrand(MainActivity.this, ids[which], "");
+                            Toast.makeText(MainActivity.this,
+                                    "WiFi 品牌已保存：请强停目标应用后生效",
+                                    Toast.LENGTH_SHORT).show();
+                            refresh();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showCustomSsidDialog(final RegionConfig.Resolved cfg) {
+        final EditText input = new EditText(this);
+        input.setHint("SSID 名称，如 MyHome_5G");
+        input.setSingleLine(true);
+        if (cfg.wifiCustomSsid.length() > 0) {
+            input.setText(cfg.wifiCustomSsid);
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        box.addView(input);
+        box.addView(text("OUI 与网段仍按所选/自动品牌成套生成", 12, theme.subText, false));
+        new AlertDialog.Builder(this)
+                .setTitle("自定义 SSID")
+                .setView(box)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String ssid = input.getText().toString().trim();
+                        if (ssid.length() == 0 || ssid.length() > 32) {
+                            Toast.makeText(MainActivity.this,
+                                    "SSID 需 1-32 个字符", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        Prefs.saveWifiBrand(MainActivity.this, cfg.wifiBrandId, ssid);
+                        Toast.makeText(MainActivity.this,
+                                "自定义 SSID 已保存：请强停目标应用后生效",
+                                Toast.LENGTH_SHORT).show();
+                        refresh();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void showCountryPicker() {

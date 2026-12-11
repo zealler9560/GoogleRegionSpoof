@@ -17,6 +17,15 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
 
+## v1.9 更新
+
+- **WiFi 路由器品牌可选**（WiFi 卡新增「路由器品牌」行）：自动（按地区选）/ ASUS /
+  NETGEAR / TP-Link / Linksys / D-Link / Xiaomi / Huawei / Google Nest Wifi /
+  FRITZ!Box / Buffalo / UniFi / MikroTik 共 12 个品牌预设，或自定义 SSID。
+  每个品牌 SSID 命名风格、厂商 OUI（BSSID 前缀）、默认网段成套自洽
+  （如 ASUS 是 192.168.50.x、小米 192.168.31.x、FRITZ!Box 192.168.178.x）；
+  修复旧版 SSID 品牌与 BSSID 厂商各自哈希、可能对不上的问题。
+
 ## v1.8 更新
 
 - **国家扩到 37 个**：新增印度、加拿大、法国、西班牙、意大利、荷兰、印度尼西亚、

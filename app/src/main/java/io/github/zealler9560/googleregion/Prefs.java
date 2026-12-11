@@ -64,7 +64,9 @@ public final class Prefs {
                 sp.getString(RegionConfig.KEY_GPS_LNG, null),
                 sp.getString(RegionConfig.KEY_LOCALE_TAG, ""),
                 sp.getString(RegionConfig.KEY_CARRIER_NAME, null),
-                sp.getString(RegionConfig.KEY_TIMEZONE_ID, ""));
+                sp.getString(RegionConfig.KEY_TIMEZONE_ID, ""),
+                sp.getString(RegionConfig.KEY_WIFI_BRAND, ""),
+                sp.getString(RegionConfig.KEY_WIFI_SSID, ""));
     }
 
     /** 切国家：运营商重置为该国第一家、GPS 城市重置为首都。 */
@@ -146,6 +148,15 @@ public final class Prefs {
         get(ctx).edit()
                 .putString(RegionConfig.KEY_APP_PROFILES,
                         RegionConfig.encodeAppProfiles(map))
+                .commit();
+        makeWorldReadable(ctx);
+    }
+
+    /** 保存 WiFi 品牌与自定义 SSID（空串=自动/按品牌生成）。 */
+    public static void saveWifiBrand(Context ctx, String brandId, String customSsid) {
+        get(ctx).edit()
+                .putString(RegionConfig.KEY_WIFI_BRAND, brandId == null ? "" : brandId)
+                .putString(RegionConfig.KEY_WIFI_SSID, customSsid == null ? "" : customSsid)
                 .commit();
         makeWorldReadable(ctx);
     }

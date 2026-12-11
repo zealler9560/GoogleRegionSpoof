@@ -123,7 +123,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                         prefs.getBoolean(RegionConfig.KEY_TIMEZONE_ENABLED, true),
                         prefs.getBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
                         null, null,
-                        prefs.getString(RegionConfig.KEY_LOCALE_TAG, ""), null, "");
+                        prefs.getString(RegionConfig.KEY_LOCALE_TAG, ""), null, "",
+                        prefs.getString(RegionConfig.KEY_WIFI_BRAND, ""),
+                        prefs.getString(RegionConfig.KEY_WIFI_SSID, ""));
             }
             return RegionConfig.resolve(country,
                     prefs.getString(RegionConfig.KEY_CARRIER_NUMERIC, null),
@@ -137,7 +139,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                     prefs.getString(RegionConfig.KEY_GPS_LNG, null),
                     prefs.getString(RegionConfig.KEY_LOCALE_TAG, ""),
                     prefs.getString(RegionConfig.KEY_CARRIER_NAME, null),
-                    prefs.getString(RegionConfig.KEY_TIMEZONE_ID, ""));
+                    prefs.getString(RegionConfig.KEY_TIMEZONE_ID, ""),
+                    prefs.getString(RegionConfig.KEY_WIFI_BRAND, ""),
+                    prefs.getString(RegionConfig.KEY_WIFI_SSID, ""));
         } catch (Throwable t) {
             return RegionConfig.defaults();
         }
