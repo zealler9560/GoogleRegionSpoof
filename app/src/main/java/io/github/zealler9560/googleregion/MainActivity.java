@@ -97,6 +97,7 @@ public class MainActivity extends Activity {
         root.addView(wifiCard(cfg));
         root.addView(purifyCard(cfg));
         root.addView(gpsCard(cfg));
+        root.addView(appProfilesCard(cfg));
         root.addView(valuesPanel(cfg));
         root.addView(noteView());
         root.addView(settingsEntry());
@@ -127,6 +128,16 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(6);
         card.addView(sub, subLp);
+
+        TextView kill = text("一键强停谷歌应用（改完配置点这里生效）", 14, theme.accent, true);
+        kill.setPadding(dp(4), dp(10), dp(4), dp(2));
+        kill.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                forceStopGoogleApps();
+            }
+        });
+        card.addView(kill);
         return withTopMargin(card, 0);
     }
 
@@ -206,6 +217,25 @@ public class MainActivity extends Activity {
             row.addView(c, lp);
         }
         box.addView(row, rowLp);
+
+        boolean custom = true;
+        for (RegionData.Carrier c : carriers) {
+            if (c.numeric.equals(cfg.carrier.numeric)) {
+                custom = false;
+            }
+        }
+        TextView customBtn = text(custom
+                        ? "自定义运营商：" + cfg.carrier.name + "（" + cfg.carrier.numeric + "）· 更改"
+                        : "自定义运营商（手动填名称与 MCC+MNC）",
+                13, theme.accent, false);
+        customBtn.setPadding(dp(4), dp(10), dp(4), dp(2));
+        customBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCustomCarrierDialog(cfg);
+            }
+        });
+        box.addView(customBtn);
         return withTopMargin(box, 14);
     }
 
@@ -290,8 +320,8 @@ public class MainActivity extends Activity {
         LinearLayout tzTexts = new LinearLayout(this);
         tzTexts.setOrientation(LinearLayout.VERTICAL);
         tzTexts.addView(text("时区伪装", 15, theme.text, false));
-        tzTexts.addView(text("开启后，目标应用读到的时区随所选城市（当前 "
-                + cfg.timeZoneId + "）；关掉则跟随系统时区", 12, theme.subText, false));
+        tzTexts.addView(text("开启后，目标应用读到的时区为下方所选（默认跟随城市，也可手动选任意时区）；"
+                + "关掉则跟随系统时区", 12, theme.subText, false));
         tzRow.addView(tzTexts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch tzSw = new Switch(this);
@@ -309,6 +339,32 @@ public class MainActivity extends Activity {
         });
         tzRow.addView(tzSw);
         card.addView(tzRow, tzLp);
+
+        LinearLayout zoneRow = new LinearLayout(this);
+        zoneRow.setOrientation(LinearLayout.HORIZONTAL);
+        zoneRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams zoneLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        zoneLp.topMargin = dp(12);
+        LinearLayout zoneTexts = new LinearLayout(this);
+        zoneTexts.setOrientation(LinearLayout.VERTICAL);
+        zoneTexts.addView(text("伪装时区", 15, theme.text, false));
+        zoneTexts.addView(text(cfg.timezoneOverride.length() == 0
+                        ? "当前：跟随城市（" + cfg.timeZoneId + "）"
+                        : "当前：" + cfg.timezoneOverride + "（手动，与 GPS 城市独立）",
+                12, theme.subText, false));
+        zoneRow.addView(zoneTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView zoneChange = text("更改", 15, theme.accent, true);
+        zoneChange.setPadding(dp(12), dp(8), dp(4), dp(8));
+        zoneChange.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showTimezonePicker(cfg);
+            }
+        });
+        zoneRow.addView(zoneChange);
+        card.addView(zoneRow, zoneLp);
         return withTopMargin(card, 12);
     }
 
@@ -463,7 +519,8 @@ public class MainActivity extends Activity {
             sb.append("SIM 运营商       ").append(cfg.carrier.numeric)
                     .append("（").append(cfg.carrier.name).append("）\n");
             sb.append("语言 / 地区      ").append(cfg.localeEnabled
-                    ? cfg.country.language + "_" + cfg.country.localeCountry
+                    ? cfg.effectiveLocaleTag()
+                            + (cfg.localeTag.length() == 0 ? "（跟随地区）" : "（手动）")
                     : "跟随系统（未伪装）").append('\n');
             sb.append("时区                 ").append(cfg.timezoneEnabled
                     ? cfg.timeZoneId : "跟随系统（未伪装）").append('\n');
@@ -567,34 +624,321 @@ public class MainActivity extends Activity {
     }
 
     private void showLocalePicker(final RegionConfig.Resolved cfg) {
-        final String[] labels = new String[LOCALES.length + 1];
-        final String[] tags = new String[LOCALES.length + 1];
-        labels[0] = "跟随地区（当前 " + cfg.country.language + "_"
-                + cfg.country.localeCountry + "）";
-        tags[0] = "";
-        int checked = 0;
-        for (int i = 0; i < LOCALES.length; i++) {
-            labels[i + 1] = LOCALES[i][0] + "  " + LOCALES[i][1];
-            tags[i + 1] = LOCALES[i][1];
-            if (LOCALES[i][1].equals(cfg.localeTag)) {
-                checked = i + 1;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        final EditText search = new EditText(this);
+        search.setHint("搜索语言，如 中文 / en / 西班牙");
+        search.setSingleLine(true);
+        box.addView(search);
+        final ListView list = new ListView(this);
+        final ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, new ArrayList<String>());
+        list.setAdapter(adapter);
+        box.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
+        final List<String> tags = new ArrayList<>();
+        final Runnable refill = new Runnable() {
+            @Override
+            public void run() {
+                String q = search.getText().toString().trim().toLowerCase(Locale.US);
+                tags.clear();
+                adapter.clear();
+                String follow = "跟随地区（当前 " + cfg.country.language + "_"
+                        + cfg.country.localeCountry + "）";
+                if (q.isEmpty() || follow.contains(q)) {
+                    tags.add("");
+                    adapter.add(follow + (cfg.localeTag.length() == 0 ? "  ✓" : ""));
+                }
+                for (String[] e : LOCALES) {
+                    if (q.isEmpty() || e[0].toLowerCase(Locale.US).contains(q)
+                            || e[1].toLowerCase(Locale.US).contains(q)) {
+                        tags.add(e[1]);
+                        adapter.add(e[0] + "  " + e[1]
+                                + (e[1].equals(cfg.localeTag) ? "  ✓" : ""));
+                    }
+                }
+                adapter.notifyDataSetChanged();
             }
-        }
-        new AlertDialog.Builder(this)
+        };
+        refill.run();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { refill.run(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        final AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("选择伪装语言")
-                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .create();
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                Prefs.saveLocaleTag(MainActivity.this, tags.get(position));
+                dialog.dismiss();
+                Toast.makeText(MainActivity.this, "伪装语言已保存：请强停目标应用后生效",
+                        Toast.LENGTH_SHORT).show();
+                refresh();
+            }
+        });
+        dialog.show();
+    }
+
+
+    // ---------------- v1.8 新增 ----------------
+
+    private void forceStopGoogleApps() {
+        final String[] pkgs = {
+                "com.android.vending", "com.google.android.googlequicksearchbox",
+                "com.google.android.apps.bard", "com.google.android.youtube",
+                "com.google.android.gm", "com.google.android.apps.maps",
+                "com.android.chrome", "com.google.android.gms",
+                "com.google.android.apps.docs", "com.google.android.apps.photos"};
+        Toast.makeText(this, "正在强停…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = false;
+                try {
+                    StringBuilder cmd = new StringBuilder();
+                    for (String p : pkgs) {
+                        cmd.append("am force-stop ").append(p).append("; ");
+                    }
+                    Process proc = Runtime.getRuntime().exec(
+                            new String[]{"su", "-c", cmd.toString()});
+                    ok = proc.waitFor() == 0;
+                } catch (Throwable ignored) {
+                }
+                final boolean done = ok;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Toast.makeText(MainActivity.this, done
+                                        ? "已强停谷歌应用，重新打开即按新配置生效"
+                                        : "强停失败：需要 root 授权（KernelSU 里给本应用授权）",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showCustomCarrierDialog(final RegionConfig.Resolved cfg) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        final EditText name = new EditText(this);
+        name.setHint("运营商名称，如 Rakuten Mobile");
+        name.setSingleLine(true);
+        final EditText numeric = new EditText(this);
+        numeric.setHint("MCC+MNC（5-6 位数字），如 44011");
+        numeric.setSingleLine(true);
+        numeric.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        box.addView(name);
+        box.addView(numeric);
+        new AlertDialog.Builder(this)
+                .setTitle("自定义运营商")
+                .setView(box)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        Prefs.saveLocaleTag(MainActivity.this, tags[which]);
-                        dialog.dismiss();
+                        String n = name.getText().toString().trim();
+                        String num = numeric.getText().toString().trim();
+                        if (n.length() == 0 || num.length() < 5 || num.length() > 6) {
+                            Toast.makeText(MainActivity.this,
+                                    "名称不能为空，编号需 5-6 位数字", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        Prefs.saveCarrier(MainActivity.this,
+                                new RegionData.Carrier(n, num));
                         Toast.makeText(MainActivity.this,
-                                "伪装语言已保存：请强停目标应用后生效",
+                                "自定义运营商已保存：请强停目标应用后生效",
                                 Toast.LENGTH_SHORT).show();
                         refresh();
                     }
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private void showTimezonePicker(final RegionConfig.Resolved cfg) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        final EditText search = new EditText(this);
+        search.setHint("搜索时区，如 Tokyo / America / Shanghai");
+        search.setSingleLine(true);
+        box.addView(search);
+        final ListView list = new ListView(this);
+        final ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, new ArrayList<String>());
+        list.setAdapter(adapter);
+        box.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
+        final List<String> zones = new ArrayList<>();
+        final String[] all = java.util.TimeZone.getAvailableIDs();
+        java.util.Arrays.sort(all);
+        final Runnable refill = new Runnable() {
+            @Override
+            public void run() {
+                String q = search.getText().toString().trim().toLowerCase(Locale.US);
+                zones.clear();
+                adapter.clear();
+                if (q.isEmpty() || "跟随城市".contains(q)) {
+                    zones.add("");
+                    adapter.add("跟随城市（当前 "
+                            + (cfg.city.timeZoneId != null ? cfg.city.timeZoneId
+                                    : cfg.country.timeZoneId) + "）"
+                            + (cfg.timezoneOverride.length() == 0 ? "  ✓" : ""));
+                }
+                for (String z : all) {
+                    if (q.isEmpty() || z.toLowerCase(Locale.US).contains(q)) {
+                        zones.add(z);
+                        adapter.add(z + (z.equals(cfg.timezoneOverride) ? "  ✓" : ""));
+                    }
+                }
+                adapter.notifyDataSetChanged();
+            }
+        };
+        refill.run();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { refill.run(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("选择伪装时区")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .create();
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                Prefs.saveTimezoneId(MainActivity.this, zones.get(position));
+                dialog.dismiss();
+                Toast.makeText(MainActivity.this, "伪装时区已保存：请强停目标应用后生效",
+                        Toast.LENGTH_SHORT).show();
+                refresh();
+            }
+        });
+        dialog.show();
+    }
+
+    private static final String[][] PROFILE_APPS = {
+            {"Play 商店", "com.android.vending"},
+            {"Google", "com.google.android.googlequicksearchbox"},
+            {"Gemini", "com.google.android.apps.bard"},
+            {"YouTube", "com.google.android.youtube"},
+            {"Gmail", "com.google.android.gm"},
+            {"Google 地图", "com.google.android.apps.maps"},
+            {"Chrome", "com.android.chrome"},
+            {"Google Play 服务", "com.google.android.gms"},
+    };
+
+    private View appProfilesCard(final RegionConfig.Resolved cfg) {
+        LinearLayout card = card();
+        card.addView(text("📱 按应用独立地区", 15, theme.text, true));
+        TextView desc = text("给单个应用单独指定地区（如 Play 用美国、Gemini 用日本）；"
+                + "未设置的跟随全局。独立地区的运营商取该国第一家、城市取首都、时区跟随，"
+                + "开关与伪装语言仍用全局。改完强停该应用生效。",
+                12, theme.subText, false);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        descLp.topMargin = dp(6);
+        card.addView(desc, descLp);
+
+        java.util.Map<String, String> profiles = Prefs.appProfiles(this);
+        for (final String[] app : PROFILE_APPS) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.topMargin = dp(10);
+            row.addView(text(app[0], 14, theme.text, false),
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            String cid = profiles.get(app[1]);
+            String label = "跟随全局";
+            if (cid != null) {
+                RegionData.Country c = RegionData.byId(cid);
+                label = c.flag + " " + c.zhName;
+            }
+            TextView change = text(label + "  更改", 14, theme.accent, false);
+            change.setPadding(dp(8), dp(6), dp(4), dp(6));
+            change.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showAppProfilePicker(app[0], app[1]);
+                }
+            });
+            row.addView(change);
+            card.addView(row, rowLp);
+        }
+        return withTopMargin(card, 12);
+    }
+
+    private void showAppProfilePicker(final String appName, final String pkg) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        final EditText search = new EditText(this);
+        search.setHint("搜索国家 / 地区");
+        search.setSingleLine(true);
+        box.addView(search);
+        final ListView list = new ListView(this);
+        final ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, new ArrayList<String>());
+        list.setAdapter(adapter);
+        box.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
+        final List<String> ids = new ArrayList<>();
+        final String current = Prefs.appProfiles(this).get(pkg);
+        final Runnable refill = new Runnable() {
+            @Override
+            public void run() {
+                String q = search.getText().toString().trim().toLowerCase(Locale.US);
+                ids.clear();
+                adapter.clear();
+                if (q.isEmpty() || "跟随全局".contains(q)) {
+                    ids.add(null);
+                    adapter.add("跟随全局" + (current == null ? "  ✓" : ""));
+                }
+                for (RegionData.Country c : RegionData.ALL) {
+                    if (q.isEmpty() || c.zhName.contains(q) || c.id.contains(q)) {
+                        ids.add(c.id);
+                        adapter.add(c.flag + "   " + c.zhName + "   "
+                                + c.iso.toUpperCase(Locale.US)
+                                + (c.id.equals(current) ? "  ✓" : ""));
+                    }
+                }
+                adapter.notifyDataSetChanged();
+            }
+        };
+        refill.run();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { refill.run(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(appName + " 的独立地区")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .create();
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                Prefs.saveAppProfile(MainActivity.this, pkg, ids.get(position));
+                dialog.dismiss();
+                Toast.makeText(MainActivity.this,
+                        "已保存：请强停 " + appName + " 后生效", Toast.LENGTH_SHORT).show();
+                refresh();
+            }
+        });
+        dialog.show();
     }
 
     private void showCountryPicker() {

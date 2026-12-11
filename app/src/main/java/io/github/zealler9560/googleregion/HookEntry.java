@@ -49,7 +49,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         if (!isTarget(lpparam.packageName)) {
             return;
         }
-        RegionConfig.Resolved cfg = loadConfig();
+        RegionConfig.Resolved cfg = loadConfig(lpparam.packageName);
         ClassLoader cl = lpparam.classLoader;
 
         hookTelephony(cl, cfg);
@@ -99,7 +99,7 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
     /** 读设置界面保存的配置（分开的键）；任何失败逐项回退默认（美国/T-Mobile）。 */
-    private RegionConfig.Resolved loadConfig() {
+    private RegionConfig.Resolved loadConfig(String pkg) {
         try {
             XSharedPreferences prefs = new XSharedPreferences(
                     MODULE_PACKAGE, RegionConfig.PREFS_NAME);
@@ -109,6 +109,21 @@ public class HookEntry implements IXposedHookLoadPackage {
             String country = prefs.getString(RegionConfig.KEY_COUNTRY, null);
             if (country == null) {
                 country = prefs.getString(RegionConfig.KEY_LEGACY_PRESET_ID, "us");
+            }
+            // 按应用独立地区（v1.8）：该包设了独立国家时，国家/运营商/城市/时区
+            // 按独立国家走（运营商取该国第一家、城市取首都、时区跟随），
+            // 开关与伪装语言仍用全局。
+            String profileCountry = RegionConfig.parseAppProfiles(
+                    prefs.getString(RegionConfig.KEY_APP_PROFILES, "")).get(pkg);
+            if (profileCountry != null && !profileCountry.equals(country)) {
+                return RegionConfig.resolve(profileCountry, null, null,
+                        prefs.getBoolean(RegionConfig.KEY_GPS_ENABLED, false),
+                        prefs.getBoolean(RegionConfig.KEY_WIFI_ENABLED, true),
+                        prefs.getBoolean(RegionConfig.KEY_LOCALE_ENABLED, true),
+                        prefs.getBoolean(RegionConfig.KEY_TIMEZONE_ENABLED, true),
+                        prefs.getBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
+                        null, null,
+                        prefs.getString(RegionConfig.KEY_LOCALE_TAG, ""), null, "");
             }
             return RegionConfig.resolve(country,
                     prefs.getString(RegionConfig.KEY_CARRIER_NUMERIC, null),
@@ -120,7 +135,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                     prefs.getBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
                     prefs.getString(RegionConfig.KEY_GPS_LAT, null),
                     prefs.getString(RegionConfig.KEY_GPS_LNG, null),
-                    prefs.getString(RegionConfig.KEY_LOCALE_TAG, ""));
+                    prefs.getString(RegionConfig.KEY_LOCALE_TAG, ""),
+                    prefs.getString(RegionConfig.KEY_CARRIER_NAME, null),
+                    prefs.getString(RegionConfig.KEY_TIMEZONE_ID, ""));
         } catch (Throwable t) {
             return RegionConfig.defaults();
         }

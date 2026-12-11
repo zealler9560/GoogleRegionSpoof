@@ -62,7 +62,9 @@ public final class Prefs {
                 sp.getBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
                 sp.getString(RegionConfig.KEY_GPS_LAT, null),
                 sp.getString(RegionConfig.KEY_GPS_LNG, null),
-                sp.getString(RegionConfig.KEY_LOCALE_TAG, ""));
+                sp.getString(RegionConfig.KEY_LOCALE_TAG, ""),
+                sp.getString(RegionConfig.KEY_CARRIER_NAME, null),
+                sp.getString(RegionConfig.KEY_TIMEZONE_ID, ""));
     }
 
     /** 切国家：运营商重置为该国第一家、GPS 城市重置为首都。 */
@@ -115,6 +117,35 @@ public final class Prefs {
     public static void saveLocaleTag(Context ctx, String tag) {
         get(ctx).edit()
                 .putString(RegionConfig.KEY_LOCALE_TAG, tag == null ? "" : tag)
+                .commit();
+        makeWorldReadable(ctx);
+    }
+
+    /** 保存时区覆写（空串=跟随城市）。 */
+    public static void saveTimezoneId(Context ctx, String zoneId) {
+        get(ctx).edit()
+                .putString(RegionConfig.KEY_TIMEZONE_ID, zoneId == null ? "" : zoneId)
+                .commit();
+        makeWorldReadable(ctx);
+    }
+
+    /** 按应用独立地区表（pkg → countryId）。 */
+    public static java.util.Map<String, String> appProfiles(Context ctx) {
+        return RegionConfig.parseAppProfiles(
+                get(ctx).getString(RegionConfig.KEY_APP_PROFILES, ""));
+    }
+
+    /** 给某应用设独立地区；countryId 为 null 表示清除、跟随全局。 */
+    public static void saveAppProfile(Context ctx, String pkg, String countryId) {
+        java.util.Map<String, String> map = appProfiles(ctx);
+        if (countryId == null) {
+            map.remove(pkg);
+        } else {
+            map.put(pkg, countryId);
+        }
+        get(ctx).edit()
+                .putString(RegionConfig.KEY_APP_PROFILES,
+                        RegionConfig.encodeAppProfiles(map))
                 .commit();
         makeWorldReadable(ctx);
     }

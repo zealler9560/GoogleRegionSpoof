@@ -22,6 +22,8 @@ public final class RegionConfig {
     public static final String KEY_GPS_CITY = "gps_city";                // GPS 城市名
     public static final String KEY_GPS_LAT = "gps_lat";                  // GPS 纬度（字符串存，避免 float 精度）
     public static final String KEY_GPS_LNG = "gps_lng";                  // GPS 经度
+    public static final String KEY_TIMEZONE_ID = "timezone_id";          // 时区覆写（v1.8）：空=跟随所选城市；否则任意 ZoneId，与 GPS 解耦
+    public static final String KEY_APP_PROFILES = "app_profiles";        // 按应用独立地区（v1.8）：pkg=countryId;pkg=countryId，未列出的跟随全局
 
     // 界面配置（仅模块自己用）
     public static final String KEY_UI_THEME = "ui_theme";   // 0 跟随系统 / 1 浅色 / 2 深色
@@ -41,7 +43,8 @@ public final class RegionConfig {
         public final String localeTag; // 空串=跟随地区
         public final boolean timezoneEnabled;
         public final boolean envPurifyEnabled;
-        public final String timeZoneId; // 生效时区（城市级，v1.6）
+        public final String timeZoneId; // 生效时区（覆写优先，其次城市级）
+        public final String timezoneOverride; // 空串=跟随城市
         public final RegionData.WifiProfile wifi;
         public final double gpsLat;
         public final double gpsLng;
@@ -50,7 +53,7 @@ public final class RegionConfig {
                  RegionData.City city, boolean gpsEnabled, boolean wifiEnabled,
                  boolean localeEnabled, boolean timezoneEnabled,
                                    boolean envPurifyEnabled, double gpsLat, double gpsLng,
-                                   String localeTag) {
+                                   String localeTag, String timezoneOverride) {
             this.country = country;
             this.carrier = carrier;
             this.city = city;
@@ -60,7 +63,9 @@ public final class RegionConfig {
             this.localeTag = localeTag == null ? "" : localeTag.trim();
             this.timezoneEnabled = timezoneEnabled;
             this.envPurifyEnabled = envPurifyEnabled;
-            this.timeZoneId = city.timeZoneId != null ? city.timeZoneId : country.timeZoneId;
+            this.timezoneOverride = timezoneOverride == null ? "" : timezoneOverride.trim();
+            this.timeZoneId = this.timezoneOverride.length() > 0 ? this.timezoneOverride
+                    : (city.timeZoneId != null ? city.timeZoneId : country.timeZoneId);
             this.wifi = RegionData.wifiFor(country, city);
             this.gpsLat = gpsLat;
             this.gpsLng = gpsLng;
@@ -92,9 +97,16 @@ public final class RegionConfig {
                                    String gpsCityName, boolean gpsEnabled,
                                    boolean wifiEnabled, boolean localeEnabled,
                                    boolean timezoneEnabled, boolean envPurifyEnabled,
-                                   String gpsLatStr, String gpsLngStr, String localeTag) {
+                                   String gpsLatStr, String gpsLngStr, String localeTag,
+                                   String carrierName, String timezoneOverride) {
         RegionData.Country country = RegionData.byId(countryId);
         RegionData.Carrier carrier = country.carrierByNumeric(carrierNumeric);
+        // 自定义运营商（v1.8）：编号不在该国列表里但存了名字 → 按自定义生效
+        if (carrierNumeric != null && carrierNumeric.trim().length() >= 5
+                && !carrier.numeric.equals(carrierNumeric.trim())
+                && carrierName != null && carrierName.trim().length() > 0) {
+            carrier = new RegionData.Carrier(carrierName.trim(), carrierNumeric.trim());
+        }
         RegionData.City city = country.cityByName(gpsCityName);
         double lat = city.lat;
         double lng = city.lng;
@@ -108,11 +120,41 @@ public final class RegionConfig {
             lng = city.lng;
         }
         return new Resolved(country, carrier, city, gpsEnabled, wifiEnabled,
-                localeEnabled, timezoneEnabled, envPurifyEnabled, lat, lng, localeTag);
+                localeEnabled, timezoneEnabled, envPurifyEnabled, lat, lng, localeTag,
+                timezoneOverride);
     }
 
     /** 默认配置（美国 / T-Mobile / 纽约 / GPS 关 / WiFi 开 / 语言开 / 时区开 / 净化关）。 */
     public static Resolved defaults() {
-        return resolve("us", null, null, false, true, true, true, false, null, null, "");
+        return resolve("us", null, null, false, true, true, true, false, null, null, "", null, "");
+    }
+
+    /** 解析按应用独立地区配置：pkg=countryId;pkg=countryId。 */
+    public static java.util.Map<String, String> parseAppProfiles(String raw) {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        if (raw != null) {
+            for (String part : raw.split(";")) {
+                int i = part.indexOf('=');
+                if (i > 0) {
+                    String pkg = part.substring(0, i).trim();
+                    String cid = part.substring(i + 1).trim();
+                    if (pkg.length() > 0 && cid.length() > 0) {
+                        out.put(pkg, cid);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    public static String encodeAppProfiles(java.util.Map<String, String> map) {
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : map.entrySet()) {
+            if (sb.length() > 0) {
+                sb.append(';');
+            }
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
     }
 }

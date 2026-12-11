@@ -1,7 +1,10 @@
 package io.github.zealler9560.googleregion;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.widget.Toast;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -150,8 +153,61 @@ public class SettingsActivity extends Activity {
         lp.topMargin = dp(10);
         row.addView(text("当前版本", 14, theme.text, false),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(text("v1.6", 14, theme.subText, false));
+        String version = "";
+        try {
+            version = "v" + getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable ignored) {
+        }
+        row.addView(text(version, 14, theme.subText, false));
         card.addView(row, lp);
+
+        LinearLayout repoRow = new LinearLayout(this);
+        repoRow.setOrientation(LinearLayout.HORIZONTAL);
+        repoRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams repoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        repoLp.topMargin = dp(12);
+        repoRow.addView(text("GitHub 仓库", 14, theme.text, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        repoRow.addView(text("zealler9560/GoogleRegionSpoof", 13, theme.accent, false));
+        repoRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/zealler9560/GoogleRegionSpoof")));
+                } catch (Throwable t) {
+                    Toast.makeText(SettingsActivity.this,
+                            "无法打开浏览器，仓库地址：github.com/zealler9560/GoogleRegionSpoof",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        card.addView(repoRow, repoLp);
+
+        LinearLayout relRow = new LinearLayout(this);
+        relRow.setOrientation(LinearLayout.HORIZONTAL);
+        relRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams relLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        relLp.topMargin = dp(12);
+        relRow.addView(text("更新日志 / 下载新版", 14, theme.text, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        relRow.addView(text("Releases", 13, theme.accent, false));
+        relRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+                            "https://github.com/zealler9560/GoogleRegionSpoof/releases")));
+                } catch (Throwable t) {
+                    Toast.makeText(SettingsActivity.this,
+                            "无法打开浏览器", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        card.addView(relRow, relLp);
         return withTopMargin(card, 12);
     }
 
