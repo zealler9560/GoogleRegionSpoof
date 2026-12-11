@@ -33,7 +33,10 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * v1.6 起：语言伪装可独立开关；Gemini 两个包（bard / googlequicksearchbox）
  * 豁免语言类 hook——其界面对 Locale 变化会无限重建（黑屏/闪烁），
  * SIM/运营商/时区/WiFi 伪装照常；另补 SubscriptionInfo 多卡接口，
- * 双卡设备不再从多卡 API 泄露真实运营商。
+ * 双卡设备不再从多卡 API 泄露真实运营商；语言改 LocaleList 注入
+ * [目标语言, 系统原语言...] 保留回退；时区随所选城市（跨时区国家）且可关；
+ * 可选 GMS 环境净化（默认关）：抹掉 GMS 读到的 WiFi 扫描/BSSID/基站信息。
+ * 后三项思路来自 PR #4（CoreQL）。
  * 不碰 IP、不碰网络流量。每个 hook 独立 try/catch，失败静默放行原结果，
  * 绝不因本模块让目标应用崩溃。
  */
@@ -52,15 +55,22 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookTelephony(cl, cfg);
         hookSubscriptionInfo(cl, cfg);
         if (cfg.localeEnabled && !isLocaleExempt(lpparam.packageName)) {
-            hookLocale(cfg);
-            hookConfiguration(cl, cfg);
+            hookLocaleAndConfiguration(cl, cfg);
         }
-        hookTimeZone(cfg);
+        if (cfg.timezoneEnabled) {
+            hookTimeZone(cfg);
+        }
         hookSystemProperties(cl, cfg);
+        boolean purifyGms = cfg.envPurifyEnabled
+                && "com.google.android.gms".equals(lpparam.packageName);
+        if (purifyGms) {
+            hookEnvPurify(cl);
+        }
         if (cfg.gpsEnabled) {
             hookGps(cl, lpparam.packageName, cfg);
         }
-        if (cfg.wifiEnabled) {
+        // 净化开启时 GMS 走抹除路线，不再叠加 WiFi 伪造，避免两套读数自相矛盾
+        if (cfg.wifiEnabled && !purifyGms) {
             hookWifi(cl, cfg);
         }
     }
@@ -106,6 +116,8 @@ public class HookEntry implements IXposedHookLoadPackage {
                     prefs.getBoolean(RegionConfig.KEY_GPS_ENABLED, false),
                     prefs.getBoolean(RegionConfig.KEY_WIFI_ENABLED, true),
                     prefs.getBoolean(RegionConfig.KEY_LOCALE_ENABLED, true),
+                    prefs.getBoolean(RegionConfig.KEY_TIMEZONE_ENABLED, true),
+                    prefs.getBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
                     prefs.getString(RegionConfig.KEY_GPS_LAT, null),
                     prefs.getString(RegionConfig.KEY_GPS_LNG, null));
         } catch (Throwable t) {
@@ -177,7 +189,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
-                        param.setResult(value);
+                        if (!param.hasThrowable()) {
+                            param.setResult(value);
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
@@ -193,7 +207,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
-                        param.setResult(value);
+                        if (!param.hasThrowable()) {
+                            param.setResult(value);
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
@@ -202,16 +218,49 @@ public class HookEntry implements IXposedHookLoadPackage {
         }
     }
 
-    // ---------------- Locale ----------------
+    // ---------------- Locale / LocaleList / Configuration ----------------
 
-    private void hookLocale(final RegionConfig.Resolved cfg) {
-        final Locale fake = cfg.country.toLocale();
+    /**
+     * 在装入任何语言 hook 之前读真实系统语言列表，构造 [目标语言, 原系统语言...]：
+     * 区域检测看第一位，界面文案缺失时还能回退中文，比整个替换温和（PR #4 思路）。
+     */
+    private LocaleList buildLocaleList(Locale primary) {
+        java.util.List<Locale> list = new java.util.ArrayList<>();
+        list.add(primary);
+        try {
+            LocaleList orig = LocaleList.getDefault();
+            if (orig != null) {
+                for (int i = 0; i < orig.size(); i++) {
+                    Locale loc = orig.get(i);
+                    if (loc != null && !list.contains(loc)) {
+                        list.add(loc);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (list.size() == 1) {
+            try {
+                Locale sys = Locale.getDefault();
+                if (sys != null && !list.contains(sys)) {
+                    list.add(sys);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return new LocaleList(list.toArray(new Locale[0]));
+    }
+
+    private void hookLocaleAndConfiguration(ClassLoader cl,
+                                            final RegionConfig.Resolved cfg) {
+        final Locale primary = cfg.country.toLocale();
+        final LocaleList fakeList = buildLocaleList(primary);
         try {
             XposedHelpers.findAndHookMethod(Locale.class, "getDefault", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
-                        param.setResult(fake);
+                        param.setResult(primary);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -224,35 +273,38 @@ public class HookEntry implements IXposedHookLoadPackage {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
-                                param.setResult(fake);
+                                param.setResult(primary);
                             } catch (Throwable ignored) {
                             }
                         }
                     });
         } catch (Throwable ignored) {
         }
-    }
-
-    // ---------------- TimeZone ----------------
-
-    private void hookTimeZone(final RegionConfig.Resolved cfg) {
         try {
-            XposedHelpers.findAndHookMethod(TimeZone.class, "getDefault", new XC_MethodHook() {
+            Class<?> llClass = XposedHelpers.findClass("android.os.LocaleList", cl);
+            replace(llClass, "getDefault", fakeList);
+            replace(llClass, "getAdjustedDefault", fakeList);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> cfgClass = XposedHelpers.findClass(
+                    "android.content.res.Configuration", cl);
+            XposedHelpers.findAndHookMethod(cfgClass, "getLocales", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
-                        param.setResult(TimeZone.getTimeZone(cfg.country.timeZoneId));
+                        Object result = param.getResult();
+                        // 只替换非空语言列表，空 override/diff Configuration 原样保留
+                        if (result instanceof LocaleList
+                                && !((LocaleList) result).isEmpty()) {
+                            param.setResult(fakeList);
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
             });
         } catch (Throwable ignored) {
         }
-    }
-
-    // ---------------- Resources / Configuration ----------------
-
-    private void hookConfiguration(ClassLoader cl, final RegionConfig.Resolved cfg) {
         try {
             Class<?> resClass = XposedHelpers.findClass("android.content.res.Resources", cl);
             XposedHelpers.findAndHookMethod(resClass, "getConfiguration", new XC_MethodHook() {
@@ -261,17 +313,46 @@ public class HookEntry implements IXposedHookLoadPackage {
                     try {
                         Object result = param.getResult();
                         if (result instanceof Configuration) {
-                            // 返回改过 locale 的副本，不动应用手里的原对象
+                            // 返回改过语言列表的副本，不动应用手里的原对象
                             Configuration copy = new Configuration((Configuration) result);
-                            Locale fake = cfg.country.toLocale();
-                            copy.setLocale(fake);
-                            copy.setLocales(new LocaleList(fake));
+                            copy.setLocales(fakeList);
                             param.setResult(copy);
                         }
                     } catch (Throwable ignored) {
                     }
                 }
             });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------- TimeZone（城市级，v1.6） ----------------
+
+    private void hookTimeZone(final RegionConfig.Resolved cfg) {
+        final TimeZone targetTz = TimeZone.getTimeZone(cfg.timeZoneId);
+        try {
+            XposedHelpers.findAndHookMethod(TimeZone.class, "getDefault", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        param.setResult(targetTz.clone());
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(TimeZone.class, "getDefaultRef",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                param.setResult(targetTz);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
         } catch (Throwable ignored) {
         }
     }
@@ -300,6 +381,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                         } else if ("gsm.sim.operator.alpha".equals(key)
                                 || "gsm.operator.alpha".equals(key)) {
                             value = cfg.carrier.name;
+                        } else if (cfg.timezoneEnabled
+                                && "persist.sys.timezone".equals(key)) {
+                            value = cfg.timeZoneId;
                         }
                         if (value != null) {
                             param.setResult(value);
@@ -315,6 +399,68 @@ public class HookEntry implements IXposedHookLoadPackage {
             try {
                 XposedHelpers.findAndHookMethod(sp, "get", String.class, String.class, hook);
             } catch (Throwable ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------- GMS 环境净化（v1.6，默认关，思路来自 PR #4） ----------------
+
+    /**
+     * 抹除路线（与 WiFi 伪造二选一）：只对 GMS 生效，把它读到的 WiFi 扫描、
+     * BSSID、基站信息清空，让真实环境信号无从泄露。代价是 GMS 定位类功能
+     * 可能降级，故默认关；开启时 GMS 不再叠加 WiFi 伪造（见 handleLoadPackage）。
+     */
+    private void hookEnvPurify(ClassLoader cl) {
+        try {
+            Class<?> wifiMgr = XposedHelpers.findClass("android.net.wifi.WifiManager", cl);
+            replace(wifiMgr, "getScanResults", java.util.Collections.emptyList());
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> wifiInfo = XposedHelpers.findClass("android.net.wifi.WifiInfo", cl);
+            replace(wifiInfo, "getBSSID", "02:00:00:00:00:00");
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> tm = XposedHelpers.findClass("android.telephony.TelephonyManager", cl);
+            replace(tm, "getAllCellInfo", java.util.Collections.emptyList());
+            replace(tm, "getCellLocation", null);
+            try {
+                Class<?> cbClass = XposedHelpers.findClass(
+                        "android.telephony.TelephonyManager$CellInfoCallback", cl);
+                XposedHelpers.findAndHookMethod(tm, "requestCellInfoUpdate",
+                        java.util.concurrent.Executor.class, cbClass, new XC_MethodHook() {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam param) {
+                                try {
+                                    if (param.args == null || param.args.length < 2
+                                            || !(param.args[0]
+                                                    instanceof java.util.concurrent.Executor)
+                                            || param.args[1] == null) {
+                                        return;
+                                    }
+                                    java.util.concurrent.Executor executor =
+                                            (java.util.concurrent.Executor) param.args[0];
+                                    final Object callback = param.args[1];
+                                    executor.execute(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            try {
+                                                XposedHelpers.callMethod(callback,
+                                                        "onCellInfo",
+                                                        java.util.Collections.emptyList());
+                                            } catch (Throwable ignored) {
+                                            }
+                                        }
+                                    });
+                                    param.setResult(null);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        });
+            } catch (Throwable ignored) {
+                // Android 10 以下无 CellInfoCallback，跳过
             }
         } catch (Throwable ignored) {
         }

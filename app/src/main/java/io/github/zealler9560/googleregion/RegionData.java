@@ -23,6 +23,8 @@ public final class RegionData {
         public final String name;
         public final double lat;
         public final double lng;
+        /** 城市级时区（v1.6）；null 表示与国家时区相同。 */
+        public String timeZoneId;
 
         public City(String name, double lat, double lng) {
             this.name = name;
@@ -171,6 +173,26 @@ public final class RegionData {
                             "安卡拉", 39.9334, 32.8597,
                             "伊兹密尔", 38.4237, 27.1428)),
     };
+
+    static {
+        // 跨时区国家的城市级时区覆写（其余城市与国家时区一致，timeZoneId 保持 null）
+        setCityTz("us", "洛杉矶", "America/Los_Angeles");
+        setCityTz("us", "旧金山", "America/Los_Angeles");
+        setCityTz("us", "芝加哥", "America/Chicago");
+        setCityTz("au", "墨尔本", "Australia/Melbourne");
+    }
+
+    private static void setCityTz(String countryId, String cityName, String tz) {
+        for (Country c : ALL) {
+            if (c.id.equals(countryId)) {
+                for (City city : c.cities) {
+                    if (city.name.equals(cityName)) {
+                        city.timeZoneId = tz;
+                    }
+                }
+            }
+        }
+    }
 
     // ---------------- WiFi 伪装参数（v1.4） ----------------
 

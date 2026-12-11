@@ -40,6 +40,8 @@ public final class Prefs {
                 .putBoolean(RegionConfig.KEY_GPS_ENABLED, false)
                 .putBoolean(RegionConfig.KEY_WIFI_ENABLED, true)
                 .putBoolean(RegionConfig.KEY_LOCALE_ENABLED, true)
+                .putBoolean(RegionConfig.KEY_TIMEZONE_ENABLED, true)
+                .putBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false)
                 .putString(RegionConfig.KEY_GPS_CITY, city.name)
                 .putString(RegionConfig.KEY_GPS_LAT, String.valueOf(city.lat))
                 .putString(RegionConfig.KEY_GPS_LNG, String.valueOf(city.lng))
@@ -56,6 +58,8 @@ public final class Prefs {
                 sp.getBoolean(RegionConfig.KEY_GPS_ENABLED, false),
                 sp.getBoolean(RegionConfig.KEY_WIFI_ENABLED, true),
                 sp.getBoolean(RegionConfig.KEY_LOCALE_ENABLED, true),
+                sp.getBoolean(RegionConfig.KEY_TIMEZONE_ENABLED, true),
+                sp.getBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
                 sp.getString(RegionConfig.KEY_GPS_LAT, null),
                 sp.getString(RegionConfig.KEY_GPS_LNG, null));
     }
@@ -102,6 +106,20 @@ public final class Prefs {
     public static void saveLocaleEnabled(Context ctx, boolean enabled) {
         get(ctx).edit()
                 .putBoolean(RegionConfig.KEY_LOCALE_ENABLED, enabled)
+                .commit();
+        makeWorldReadable(ctx);
+    }
+
+    public static void saveTimezoneEnabled(Context ctx, boolean enabled) {
+        get(ctx).edit()
+                .putBoolean(RegionConfig.KEY_TIMEZONE_ENABLED, enabled)
+                .commit();
+        makeWorldReadable(ctx);
+    }
+
+    public static void saveEnvPurifyEnabled(Context ctx, boolean enabled) {
+        get(ctx).edit()
+                .putBoolean(RegionConfig.KEY_ENV_PURIFY_ENABLED, enabled)
                 .commit();
         makeWorldReadable(ctx);
     }

@@ -34,6 +34,16 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   国家总数 14 → 16。
 - **SubscriptionInfo 多卡接口补漏**（思路来自 PR #4）：双卡设备上
   `SubscriptionInfo` 的国家码/MCC/MNC/运营商名一并改写，不再从多卡 API 泄露真实运营商。
+- **LocaleList 注入**（PR #4）：语言改成 `[目标语言, 系统原语言...]` 列表注入
+  （`LocaleList.getDefault/getAdjustedDefault`、`Configuration.getLocales` 一并覆盖），
+  区域检测看第一位、文案缺失可回退中文，比整个替换温和。
+- **城市级时区 + 时区开关**（PR #4）：时区随所选城市（洛杉矶/旧金山
+  America/Los_Angeles、芝加哥 America/Chicago、墨尔本 Australia/Melbourne，
+  其余城市与国家时区一致），`persist.sys.timezone` 一并改写；主页可关时区伪装。
+- **GMS 环境净化（默认关）**（PR #4）：开启后 Google Play 服务读到的 WiFi 扫描、
+  BSSID、基站信息全部清空，替代 WiFi 伪造（二选一）；真实环境不泄露，
+  但 GMS 定位类功能可能降级，按需开启。
+- 仓库新增 GitHub Actions 自动构建（无签名密钥时用一次性 debug 钥，仅作编译验证）。
 
 ## v1.5 更新
 
@@ -204,6 +214,9 @@ source ~/workspace/android-tools/env.sh   # JDK 17 + Android SDK 35（或等价�
 - [Ackites/Nrfr](https://github.com/Ackites/Nrfr)：免 Root 的 SIM 国家码修改工具，
   用 Shizuku 调用系统 `ICarrierConfigLoader` 覆写运营商配置。本项目借鉴了它的
   「国家 → 运营商」预设组织方式。详见 [docs/学习笔记.md](docs/学习笔记.md)。
+- [CoreQL](https://github.com/CoreQL) 的 PR #4：v1.6 的 LocaleList 注入、城市级时区、
+  GMS 环境净化、SubscriptionInfo 补漏与 CI 构建思路来自该 PR（因基于 v1.3 代码、
+  与 v1.4/v1.5 冲突，未直接合并，挑思路在当前代码上实现）。
 - [Shadow（Qeccentric/GlobalTraveling）](https://github.com/Qeccentric/GlobalTraveling)：
   LSPosed 定位伪装模块。v1.5 的 GPS 字段级写法（写 `Location` 字段、监听注入、
   mock 标志处理）借鉴了它的思路；它的基站/SIM 清空与假基站本项目未采用。

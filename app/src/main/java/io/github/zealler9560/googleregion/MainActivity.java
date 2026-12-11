@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
         root.addView(carrierSection(cfg));
         root.addView(localeCard(cfg));
         root.addView(wifiCard(cfg));
+        root.addView(purifyCard(cfg));
         root.addView(gpsCard(cfg));
         root.addView(valuesPanel(cfg));
         root.addView(noteView());
@@ -214,7 +215,7 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(text("🌐 语言", 15, theme.text, true),
+        row.addView(text("🌐 语言与时区", 15, theme.text, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView lang = text(cfg.localeEnabled
                         ? cfg.country.language + "_" + cfg.country.localeCountry : "跟随系统",
@@ -247,6 +248,77 @@ public class MainActivity extends Activity {
                 Toast.makeText(MainActivity.this, checked
                         ? "语言伪装已开启：请强停目标应用后生效"
                         : "语言伪装已关闭：界面语言保持系统原样，强停目标应用后生效",
+                        Toast.LENGTH_SHORT).show();
+                refresh();
+            }
+        });
+        swRow.addView(sw);
+        card.addView(swRow, swLp);
+
+        LinearLayout tzRow = new LinearLayout(this);
+        tzRow.setOrientation(LinearLayout.HORIZONTAL);
+        tzRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams tzLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tzLp.topMargin = dp(12);
+        LinearLayout tzTexts = new LinearLayout(this);
+        tzTexts.setOrientation(LinearLayout.VERTICAL);
+        tzTexts.addView(text("时区伪装", 15, theme.text, false));
+        tzTexts.addView(text("开启后，目标应用读到的时区随所选城市（当前 "
+                + cfg.timeZoneId + "）；关掉则跟随系统时区", 12, theme.subText, false));
+        tzRow.addView(tzTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch tzSw = new Switch(this);
+        tzSw.setChecked(cfg.timezoneEnabled);
+        tzSw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
+                Prefs.saveTimezoneEnabled(MainActivity.this, checked);
+                Toast.makeText(MainActivity.this, checked
+                        ? "时区伪装已开启：请强停目标应用后生效"
+                        : "时区伪装已关闭：跟随系统时区，强停目标应用后生效",
+                        Toast.LENGTH_SHORT).show();
+                refresh();
+            }
+        });
+        tzRow.addView(tzSw);
+        card.addView(tzRow, tzLp);
+        return withTopMargin(card, 12);
+    }
+
+    private View purifyCard(final RegionConfig.Resolved cfg) {
+        LinearLayout card = card();
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(text("🧹 环境净化（GMS）", 15, theme.text, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(row);
+
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.topMargin = dp(12);
+        LinearLayout swTexts = new LinearLayout(this);
+        swTexts.setOrientation(LinearLayout.VERTICAL);
+        swTexts.addView(text("抹除 GMS 环境信号", 15, theme.text, false));
+        swTexts.addView(text("默认关。开启后，Google Play 服务读到的 WiFi 扫描/BSSID/基站信息"
+                + "全部清空（替代 WiFi 伪造，二选一）；真实环境不泄露，但 GMS 定位类功能可能降级",
+                12, theme.subText, false));
+        swRow.addView(swTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(cfg.envPurifyEnabled);
+        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
+                Prefs.saveEnvPurifyEnabled(MainActivity.this, checked);
+                Toast.makeText(MainActivity.this, checked
+                        ? "环境净化已开启：请强停 Google Play 服务后生效"
+                        : "环境净化已关闭",
                         Toast.LENGTH_SHORT).show();
                 refresh();
             }
@@ -367,7 +439,8 @@ public class MainActivity extends Activity {
             sb.append("语言 / 地区      ").append(cfg.localeEnabled
                     ? cfg.country.language + "_" + cfg.country.localeCountry
                     : "跟随系统（未伪装）").append('\n');
-            sb.append("时区                 ").append(cfg.country.timeZoneId).append('\n');
+            sb.append("时区                 ").append(cfg.timezoneEnabled
+                    ? cfg.timeZoneId : "跟随系统（未伪装）").append('\n');
             sb.append("WiFi SSID        ").append(cfg.wifiEnabled ? cfg.wifi.ssid : "未开启").append('\n');
             if (cfg.wifiEnabled) {
                 sb.append("WiFi BSSID      ").append(cfg.wifi.bssid).append('\n');
