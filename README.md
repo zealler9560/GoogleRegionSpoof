@@ -2,7 +2,7 @@
 
 一个 LSPosed 模块，把**谷歌应用读到的客户端区域信号**伪装成选定的目标地区：
 SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、时区、Resources 配置的 locale、
-`gsm.*` 系统属性，以及可选的 GPS 坐标。
+`gsm.*` 系统属性、WiFi 连接信息，以及可选的 GPS 坐标。
 
 > **边界先说清**：本模块只改应用在本地读到的区域信号，**不改变 IP 出口**。
 > 很多谷歌服务是「IP + 客户端信号」一起看的，请配合代理（IP 出口与所选区域一致）使用，
@@ -16,6 +16,32 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
 - **从旧版升级**：旧版包名为 `io.zealler.googleregion`。包名变化后新版是一个全新应用，
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
+
+## v1.5 更新
+
+- **GPS 伪装升级为字段级**（思路借鉴 Shadow，见文末致谢）：假坐标直接写进 `Location`
+  对象本身（构造器 + `set(Location)` 后置钩子），而不是只改 getter 返回值——应用无论
+  读字段还是调方法，拿到的都一致。
+- **监听回调注入**：`requestLocationUpdates` 注册时立即注入一次假位置，之后每次
+  `onLocationChanged` 回调前先修正坐标，不再等应用主动来读。
+- **配套数值自洽**：海拔按城市哈希生成（8–87 米）、精度约 4 米、速度 0，
+  `isFromMockProvider()` / `isMock()` 一律返回 false，provider 固定 `gps`，
+  时间戳实时刷新；getter 另加 ±1 米级抖动，避免坐标纹丝不动显得假。
+- 基础坐标仍按「包名+城市」哈希加稳定小偏移（约 ±130 米）。
+- **不借鉴的部分**：不清空基站/SIM 信息（与本模块的运营商伪装冲突），不造假基站。
+- GPS 开关仍**默认关**。注意：若同一应用还被其他定位伪装模块（如 Shadow）作用域覆盖，
+  两边同时开 GPS 会互相抢坐标，请只开一边。
+
+## v1.4 更新
+
+- **新增 WiFi 伪装（默认开，可在主页关）**：hook `WifiManager.getConnectionInfo()` 与
+  `getScanResults()`，把连接信息改写成与所选国家/城市一致的假家庭路由
+  （SSID 模板、厂商 OUI 的 BSSID、本地管理 MAC、866 Mbps、5180 MHz、信号 -48 dBm、
+  192.168.1.x 地址，另带两个邻居 AP 的扫描结果）。
+- **顺带修复一类崩溃**：部分国行 ROM 的 WiFi 栈在某些状态下会让
+  `getConnectionInfo()` 返回 null，GMS / YouTube 直接对 null 调 `getBSSID()` /
+  `getLinkSpeed()` 抛空指针反复崩溃（实测开机 40 秒崩 18 次）。本模块在返回 null 时
+  构造一份完整假 `WifiInfo` 顶上，崩溃消失；非 null 时只改写身份字段。
 
 ## v1.3 更新
 
@@ -72,9 +98,14 @@ v1.0 的旧配置（preset_id）首次打开会自动迁移。
 - `Resources.getConfiguration()`（返回改过 locale 的配置副本，不动应用原对象）
 - `SystemProperties.get(...)`：仅拦截 `gsm.sim.operator.iso-country`、`gsm.operator.iso-country`、
   `gsm.sim.operator.numeric`、`gsm.operator.numeric`、`gsm.sim.operator.alpha`、`gsm.operator.alpha`
-- **GPS（仅开关打开时才装钩）**：`Location.getLatitude / getLongitude` 返回所选城市坐标
-  （按「包名+城市」哈希加一个稳定小偏移，约 ±130 米，避免坐标正落在市中心点上）；
-  `LocationManager.getLastKnownLocation` 返回按假坐标构造的 Location。
+- **WiFi（v1.4 起，默认开）**：`WifiManager.getConnectionInfo()`（null 时构造完整假
+  `WifiInfo`，非 null 时改写 SSID/BSSID/MAC/速率/频率/信号/IP 等字段）；
+  `WifiManager.getScanResults()` 返回假 AP + 两个邻居 AP。
+- **GPS（仅开关打开时才装钩，v1.5 字段级）**：`Location` 构造器与 `set(Location)`
+  后置修正全部字段（坐标、海拔、精度、速度、provider、时间戳、mock 标志）；
+  `getLatitude / getLongitude` 等 getter 在假坐标上加 ±1 米级抖动；
+  `LocationManager.getLastKnownLocation` 无缓存时构造假位置、有缓存时原地修正；
+  `requestLocationUpdates` 注册即注入、监听回调前修正。
 
 配置读取失败（文件不可读等）时自动回退默认（美国 / T-Mobile），不会不伪装、更不会崩溃。
 
@@ -117,7 +148,7 @@ v1.0 的旧配置（preset_id）首次打开会自动迁移。
 3. **强停**对应的谷歌应用后重新打开才生效；**Play 商店还需到系统设置里清一次它的缓存**，
    否则商店首页地区可能不变；
 4. IP 出口请用代理切到同一地区，与客户端信号保持一致；
-5. GPS 伪装默认关。**风险提示**：在 GMS 这类系统级应用里伪装 GPS，可能让依赖定位的
+5. WiFi 伪装默认开（主页有开关）；GPS 伪装默认关。**风险提示**：在 GMS 这类系统级应用里伪装 GPS，可能让依赖定位的
    谷歌服务（时间线、查找设备、基于位置的提醒等）行为异常；不需要时请保持关闭。
 
 ## 已知限制（实事求是）
@@ -128,8 +159,9 @@ v1.0 的旧配置（preset_id）首次打开会自动迁移。
 - 部分谷歌服务会结合账号历史、设备型号等多维信号判断地区，本模块覆盖的是最常见的
   SIM/运营商/语言/时区这一组，不能保证所有区域功能都解锁。
 - 切换配置后需强停目标应用（配置在目标进程启动时读取），做不到热切换。
-- GPS 伪装只覆盖 `Location` 读数与 `getLastKnownLocation`；走网络定位/Fused 内部通道的
-  读取不一定经过这两个入口，效果因应用而异。
+- GPS 伪装覆盖 `Location` 对象、getter、`getLastKnownLocation` 与监听回调；
+  但走 Fused 内部通道、或在 native 层直接读定位的，不一定经过这些入口，效果因应用而异。
+  与其他定位伪装模块同作用域时请只开一边的 GPS。
 - 配置文件依赖 LSPosed 的跨进程读取（XSharedPreferences）；个别 ROM 上若读不到配置，
   会回退成默认美国，而不是报错。
 
@@ -141,7 +173,7 @@ source ~/workspace/android-tools/env.sh   # JDK 17 + Android SDK 35（或等价�
 ```
 
 - 框架：经典 Xposed API 82（`libs/api-82.jar` 为官方 API 存根，仅编译期使用，不打包进 APK）；
-- 最低 Android 8.0（API 26）；当前版本 v1.3（versionCode 5）。
+- 最低 Android 8.0（API 26）；当前版本 v1.5（versionCode 7）。
 
 ## 借鉴与致谢
 
@@ -150,6 +182,9 @@ source ~/workspace/android-tools/env.sh   # JDK 17 + Android SDK 35（或等价�
 - [Ackites/Nrfr](https://github.com/Ackites/Nrfr)：免 Root 的 SIM 国家码修改工具，
   用 Shizuku 调用系统 `ICarrierConfigLoader` 覆写运营商配置。本项目借鉴了它的
   「国家 → 运营商」预设组织方式。详见 [docs/学习笔记.md](docs/学习笔记.md)。
+- [Shadow（cokeenet/GlobalTraveling）](https://github.com/cokeenet/GlobalTraveling)：
+  LSPosed 定位伪装模块。v1.5 的 GPS 字段级写法（写 `Location` 字段、监听注入、
+  mock 标志处理）借鉴了它的思路；它的基站/SIM 清空与假基站本项目未采用。
 - [GlobalKit（com.tiktok.unlocker）](https://github.com/Xposed-Modules-Repo/com.tiktok.unlocker)：
   面向 TikTok 的 LSPosed 区域伪装模块（基于 libxposed Modern API 102）。
   本项目仿照它的信号面（SIM/网络国家、运营商、语言、时区、GPS）与卡片式设置界面
