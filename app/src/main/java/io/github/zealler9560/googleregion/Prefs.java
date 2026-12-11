@@ -39,6 +39,7 @@ public final class Prefs {
                 .putString(RegionConfig.KEY_CARRIER_NAME, carrier.name)
                 .putBoolean(RegionConfig.KEY_GPS_ENABLED, false)
                 .putBoolean(RegionConfig.KEY_WIFI_ENABLED, true)
+                .putBoolean(RegionConfig.KEY_LOCALE_ENABLED, true)
                 .putString(RegionConfig.KEY_GPS_CITY, city.name)
                 .putString(RegionConfig.KEY_GPS_LAT, String.valueOf(city.lat))
                 .putString(RegionConfig.KEY_GPS_LNG, String.valueOf(city.lng))
@@ -54,6 +55,7 @@ public final class Prefs {
                 sp.getString(RegionConfig.KEY_GPS_CITY, null),
                 sp.getBoolean(RegionConfig.KEY_GPS_ENABLED, false),
                 sp.getBoolean(RegionConfig.KEY_WIFI_ENABLED, true),
+                sp.getBoolean(RegionConfig.KEY_LOCALE_ENABLED, true),
                 sp.getString(RegionConfig.KEY_GPS_LAT, null),
                 sp.getString(RegionConfig.KEY_GPS_LNG, null));
     }
@@ -93,6 +95,13 @@ public final class Prefs {
     public static void saveWifiEnabled(Context ctx, boolean enabled) {
         get(ctx).edit()
                 .putBoolean(RegionConfig.KEY_WIFI_ENABLED, enabled)
+                .commit();
+        makeWorldReadable(ctx);
+    }
+
+    public static void saveLocaleEnabled(Context ctx, boolean enabled) {
+        get(ctx).edit()
+                .putBoolean(RegionConfig.KEY_LOCALE_ENABLED, enabled)
                 .commit();
         makeWorldReadable(ctx);
     }

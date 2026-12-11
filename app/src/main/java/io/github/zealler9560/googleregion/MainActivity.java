@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
         root.addView(statusCard(cfg));
         root.addView(regionCard(cfg));
         root.addView(carrierSection(cfg));
+        root.addView(localeCard(cfg));
         root.addView(wifiCard(cfg));
         root.addView(gpsCard(cfg));
         root.addView(valuesPanel(cfg));
@@ -207,6 +208,54 @@ public class MainActivity extends Activity {
         return withTopMargin(box, 14);
     }
 
+    private View localeCard(final RegionConfig.Resolved cfg) {
+        LinearLayout card = card();
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(text("🌐 语言", 15, theme.text, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView lang = text(cfg.localeEnabled
+                        ? cfg.country.language + "_" + cfg.country.localeCountry : "跟随系统",
+                15, theme.accent, true);
+        lang.setPadding(dp(8), dp(4), dp(0), dp(4));
+        row.addView(lang);
+        card.addView(row);
+
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.topMargin = dp(12);
+        LinearLayout swTexts = new LinearLayout(this);
+        swTexts.setOrientation(LinearLayout.VERTICAL);
+        swTexts.addView(text("语言伪装", 15, theme.text, false));
+        swTexts.addView(text("开启后，目标应用读到的语言随所选地区（如选新加坡界面变英文）；"
+                + "关掉则界面语言保持系统原样，只伪装 SIM/运营商/时区。"
+                + "Gemini 已内置豁免，不受此开关影响、不会黑屏闪烁",
+                12, theme.subText, false));
+        swRow.addView(swTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(cfg.localeEnabled);
+        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
+                Prefs.saveLocaleEnabled(MainActivity.this, checked);
+                Toast.makeText(MainActivity.this, checked
+                        ? "语言伪装已开启：请强停目标应用后生效"
+                        : "语言伪装已关闭：界面语言保持系统原样，强停目标应用后生效",
+                        Toast.LENGTH_SHORT).show();
+                refresh();
+            }
+        });
+        swRow.addView(sw);
+        card.addView(swRow, swLp);
+        return withTopMargin(card, 12);
+    }
+
     private View gpsCard(final RegionConfig.Resolved cfg) {
         LinearLayout card = card();
 
@@ -315,8 +364,9 @@ public class MainActivity extends Activity {
             sb.append("网络国家码      ").append(cfg.country.iso.toUpperCase(Locale.US)).append('\n');
             sb.append("SIM 运营商       ").append(cfg.carrier.numeric)
                     .append("（").append(cfg.carrier.name).append("）\n");
-            sb.append("语言 / 地区      ").append(cfg.country.language)
-                    .append('_').append(cfg.country.localeCountry).append('\n');
+            sb.append("语言 / 地区      ").append(cfg.localeEnabled
+                    ? cfg.country.language + "_" + cfg.country.localeCountry
+                    : "跟随系统（未伪装）").append('\n');
             sb.append("时区                 ").append(cfg.country.timeZoneId).append('\n');
             sb.append("WiFi SSID        ").append(cfg.wifiEnabled ? cfg.wifi.ssid : "未开启").append('\n');
             if (cfg.wifiEnabled) {

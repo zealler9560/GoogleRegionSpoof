@@ -158,6 +158,18 @@ public final class RegionData {
                     carriers("Vivo", "72410", "Claro", "72405", "TIM", "72402"),
                     cities("圣保罗", -23.5505, -46.6333,
                             "里约热内卢", -22.9068, -43.1729)),
+            new Country("eg", "埃及", "🇪🇬", "eg", "ar", "EG", "Africa/Cairo",
+                    carriers("Vodafone Egypt", "60202", "Orange Egypt", "60201",
+                            "Etisalat Misr", "60203", "WE", "60204"),
+                    cities("开罗", 30.0444, 31.2357,
+                            "亚历山大", 31.2001, 29.9187,
+                            "吉萨", 30.0131, 31.2089)),
+            new Country("tr", "土耳其", "🇹🇷", "tr", "tr", "TR", "Europe/Istanbul",
+                    carriers("Turkcell", "28601", "Vodafone TR", "28602",
+                            "Türk Telekom", "28603"),
+                    cities("伊斯坦布尔", 41.0082, 28.9784,
+                            "安卡拉", 39.9334, 32.8597,
+                            "伊兹密尔", 38.4237, 27.1428)),
     };
 
     // ---------------- WiFi 伪装参数（v1.4） ----------------

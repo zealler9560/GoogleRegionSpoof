@@ -17,6 +17,24 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
 
+## v1.6 更新
+
+- **Gemini 兼容（修复黑屏/黑白闪烁）**：Gemini 界面跑在 Google 应用里，语言伪装会让它
+  反复判定「语言变了」而重建界面（日志 `Recreate activity due to old locale`），
+  表现为打开黑屏或闪烁。v1.6 起 Gemini 两个包（`com.google.android.apps.bard`、
+  `com.google.android.googlequicksearchbox`）**豁免语言类 hook**，SIM/运营商/时区/WiFi
+  伪装照常；Gemini 能否进入主要看 IP 与账号，中文界面不构成拦截。已在真机验证：
+  强停后重开 Gemini 正常渲染，日志零重建循环。
+- **语言伪装独立开关**（主页新增「🌐 语言」卡，默认开）：关掉后界面语言保持系统原样，
+  只伪装 SIM/运营商/时区——选新加坡不想界面变英文、或任何想语言与地区解耦的场景，
+  关掉即可（#1、#5）。
+- **新增埃及、土耳其**（#3）：埃及 Vodafone/Orange/Etisalat Misr/WE（60202/60201/60203/60204，
+  ar-EG，Africa/Cairo，开罗/亚历山大/吉萨）；土耳其 Turkcell/Vodafone TR/Türk Telekom
+  （28601/28602/28603，tr-TR，Europe/Istanbul，伊斯坦布尔/安卡拉/伊兹密尔）。
+  国家总数 14 → 16。
+- **SubscriptionInfo 多卡接口补漏**（思路来自 PR #4）：双卡设备上
+  `SubscriptionInfo` 的国家码/MCC/MNC/运营商名一并改写，不再从多卡 API 泄露真实运营商。
+
 ## v1.5 更新
 
 - **GPS 伪装升级为字段级**（思路借鉴 Shadow，见文末致谢）：假坐标直接写进 `Location`
@@ -64,7 +82,7 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
 - **设置页**：外观三档（跟随系统 / 浅色 / 深色）+ 主题颜色（橙/蓝/绿/紫/红，默认橙），
   选完立即作用于模块自己的界面，重启保持。
 
-## 国家与运营商（14 国，每国 2–3 家真实运营商）
+## 国家与运营商（16 国，每国 2–4 家真实运营商）
 
 | 国家 | 运营商（MCC+MNC） | 语言 | 时区 |
 |---|---|---|---|
@@ -82,6 +100,8 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
 | 菲律宾 ph | Globe 51502 / Smart 51503 | en-PH | Asia/Manila |
 | 越南 vn | Viettel 45204 / Vinaphone 45202 / Mobifone 45201 | vi-VN | Asia/Ho_Chi_Minh |
 | 巴西 br | Vivo 72410 / Claro 72405 / TIM 72402 | pt-BR | America/Sao_Paulo |
+| 埃及 eg | Vodafone Egypt 60202 / Orange Egypt 60201 / Etisalat Misr 60203 / WE 60204 | ar-EG | Africa/Cairo |
+| 土耳其 tr | Turkcell 28601 / Vodafone TR 28602 / Türk Telekom 28603 | tr-TR | Europe/Istanbul |
 
 默认：美国 / T-Mobile。配置分开存（国家、运营商、GPS 城市、GPS 开关），
 v1.0 的旧配置（preset_id）首次打开会自动迁移。
@@ -93,9 +113,11 @@ v1.0 的旧配置（preset_id）首次打开会自动迁移。
 - `TelephonyManager.getSimCountryIso / getNetworkCountryIso`（含带 int 参数的隐藏重载）
 - `TelephonyManager.getSimOperator / getNetworkOperator`
 - `TelephonyManager.getSimOperatorName / getNetworkOperatorName`
-- `Locale.getDefault()`（含 `Category` 重载）
+- `SubscriptionInfo.getCountryIso / getMccString / getMncString / getMcc / getMnc /
+  getCarrierName / getDisplayName`（v1.6，多卡接口补漏）
+- `Locale.getDefault()`（含 `Category` 重载；v1.6 起可关，Gemini 两包恒豁免）
 - `TimeZone.getDefault()`
-- `Resources.getConfiguration()`（返回改过 locale 的配置副本，不动应用原对象）
+- `Resources.getConfiguration()`（返回改过 locale 的配置副本，不动应用原对象；同上豁免）
 - `SystemProperties.get(...)`：仅拦截 `gsm.sim.operator.iso-country`、`gsm.operator.iso-country`、
   `gsm.sim.operator.numeric`、`gsm.operator.numeric`、`gsm.sim.operator.alpha`、`gsm.operator.alpha`
 - **WiFi（v1.4 起，默认开）**：`WifiManager.getConnectionInfo()`（null 时构造完整假
@@ -148,7 +170,7 @@ v1.0 的旧配置（preset_id）首次打开会自动迁移。
 3. **强停**对应的谷歌应用后重新打开才生效；**Play 商店还需到系统设置里清一次它的缓存**，
    否则商店首页地区可能不变；
 4. IP 出口请用代理切到同一地区，与客户端信号保持一致；
-5. WiFi 伪装默认开（主页有开关）；GPS 伪装默认关。**风险提示**：在 GMS 这类系统级应用里伪装 GPS，可能让依赖定位的
+5. WiFi 伪装默认开、语言伪装默认开（主页均有开关；语言关掉则界面保持系统语言，Gemini 恒豁免语言伪装防黑屏）；GPS 伪装默认关。**风险提示**：在 GMS 这类系统级应用里伪装 GPS，可能让依赖定位的
    谷歌服务（时间线、查找设备、基于位置的提醒等）行为异常；不需要时请保持关闭。
 
 ## 已知限制（实事求是）
@@ -173,7 +195,7 @@ source ~/workspace/android-tools/env.sh   # JDK 17 + Android SDK 35（或等价�
 ```
 
 - 框架：经典 Xposed API 82（`libs/api-82.jar` 为官方 API 存根，仅编译期使用，不打包进 APK）；
-- 最低 Android 8.0（API 26）；当前版本 v1.5（versionCode 7）。
+- 最低 Android 8.0（API 26）；当前版本 v1.6（versionCode 8）。
 
 ## 借鉴与致谢
 

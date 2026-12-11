@@ -30,6 +30,10 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * 一台家用路由器参数，且永远不为 null（其他模块把 WifiInfo 弄成 null 时，
  * 谷歌应用读 BSSID/速率会空指针闪退，本 hook 以最高优先级兜底修复），
  * getScanResults 一并换成同一台路由器及其邻居。
+ * v1.6 起：语言伪装可独立开关；Gemini 两个包（bard / googlequicksearchbox）
+ * 豁免语言类 hook——其界面对 Locale 变化会无限重建（黑屏/闪烁），
+ * SIM/运营商/时区/WiFi 伪装照常；另补 SubscriptionInfo 多卡接口，
+ * 双卡设备不再从多卡 API 泄露真实运营商。
  * 不碰 IP、不碰网络流量。每个 hook 独立 try/catch，失败静默放行原结果，
  * 绝不因本模块让目标应用崩溃。
  */
@@ -46,9 +50,12 @@ public class HookEntry implements IXposedHookLoadPackage {
         ClassLoader cl = lpparam.classLoader;
 
         hookTelephony(cl, cfg);
-        hookLocale(cfg);
+        hookSubscriptionInfo(cl, cfg);
+        if (cfg.localeEnabled && !isLocaleExempt(lpparam.packageName)) {
+            hookLocale(cfg);
+            hookConfiguration(cl, cfg);
+        }
         hookTimeZone(cfg);
-        hookConfiguration(cl, cfg);
         hookSystemProperties(cl, cfg);
         if (cfg.gpsEnabled) {
             hookGps(cl, lpparam.packageName, cfg);
@@ -56,6 +63,17 @@ public class HookEntry implements IXposedHookLoadPackage {
         if (cfg.wifiEnabled) {
             hookWifi(cl, cfg);
         }
+    }
+
+    /**
+     * Gemini 兼容豁免：Gemini 界面跑在 Google 应用（googlequicksearchbox）里，
+     * 语言伪装会让它反复判定「语言变了」而重建界面（日志 Recreate activity
+     * due to old locale），表现为黑屏/黑白闪烁。这两个包跳过语言类 hook，
+     * 其余信号照常伪装；Gemini 能否进入主要看 IP 与账号，中文界面不构成拦截。
+     */
+    private boolean isLocaleExempt(String pkg) {
+        return "com.google.android.apps.bard".equals(pkg)
+                || "com.google.android.googlequicksearchbox".equals(pkg);
     }
 
     private boolean isTarget(String pkg) {
@@ -87,6 +105,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                     prefs.getString(RegionConfig.KEY_GPS_CITY, null),
                     prefs.getBoolean(RegionConfig.KEY_GPS_ENABLED, false),
                     prefs.getBoolean(RegionConfig.KEY_WIFI_ENABLED, true),
+                    prefs.getBoolean(RegionConfig.KEY_LOCALE_ENABLED, true),
                     prefs.getString(RegionConfig.KEY_GPS_LAT, null),
                     prefs.getString(RegionConfig.KEY_GPS_LNG, null));
         } catch (Throwable t) {
@@ -119,6 +138,37 @@ public class HookEntry implements IXposedHookLoadPackage {
         replaceWithInt(tm, "getNetworkOperator", numeric);
         replaceWithInt(tm, "getSimOperatorName", name);
         replaceWithInt(tm, "getNetworkOperatorName", name);
+    }
+
+    // ---------------- SubscriptionInfo（多卡接口，v1.6） ----------------
+
+    /**
+     * 双卡设备的多卡 API 补漏：只 hook TelephonyManager 时，
+     * SubscriptionManager.getActiveSubscriptionInfoList 返回的 SubscriptionInfo
+     * 仍带真实国家码与运营商，谷歌代码读到就露馅。这里把它的读数一并改写。
+     */
+    private void hookSubscriptionInfo(ClassLoader cl, final RegionConfig.Resolved cfg) {
+        final Class<?> si;
+        try {
+            si = XposedHelpers.findClass("android.telephony.SubscriptionInfo", cl);
+        } catch (Throwable t) {
+            return;
+        }
+        String numeric = cfg.carrier.numeric;
+        String mcc = numeric.length() >= 3 ? numeric.substring(0, 3) : numeric;
+        String mnc = numeric.length() > 3 ? numeric.substring(3) : "";
+        replace(si, "getCountryIso", cfg.country.iso);
+        replace(si, "getMccString", mcc);
+        replace(si, "getMncString", mnc);
+        replace(si, "getCarrierName", cfg.carrier.name);
+        replace(si, "getDisplayName", cfg.carrier.name);
+        try {
+            final int mccInt = Integer.parseInt(mcc);
+            final int mncInt = mnc.isEmpty() ? 0 : Integer.parseInt(mnc);
+            replace(si, "getMcc", mccInt);
+            replace(si, "getMnc", mncInt);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void replace(Class<?> clazz, String method, final Object value) {
