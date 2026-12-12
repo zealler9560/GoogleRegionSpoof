@@ -133,9 +133,14 @@ public final class RegionConfig {
                 timezoneOverride, wifiBrandId, wifiCustomSsid);
     }
 
-    /** 默认配置（美国 / T-Mobile / 纽约 / GPS 关 / WiFi 开 / 语言开 / 时区开 / 净化关）。 */
+    /**
+     * 默认配置（美国 / T-Mobile / 纽约 / GPS 关 / WiFi 开 / 语言关 / 时区开 / 净化关）。
+     * v2.0 起语言默认关：这是配置读不到时的 fail-safe，宁可不改语言，
+     * 也不能把界面强制成 en_US（issue #6）。界面内的默认开由
+     * Prefs.ensureDefaults 落盘，不受这里影响。
+     */
     public static Resolved defaults() {
-        return resolve("us", null, null, false, true, true, true, false, null, null, "", null, "", "", "");
+        return resolve("us", null, null, false, true, false, true, false, null, null, "", null, "", "", "");
     }
 
     /** 解析按应用独立地区配置：pkg=countryId;pkg=countryId。 */

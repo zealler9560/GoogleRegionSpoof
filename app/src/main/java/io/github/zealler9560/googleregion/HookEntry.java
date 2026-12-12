@@ -56,6 +56,13 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookSubscriptionInfo(cl, cfg);
         if (cfg.localeEnabled && !isLocaleExempt(lpparam.packageName)) {
             hookLocaleAndConfiguration(cl, cfg);
+        } else {
+            // v2.0：语言伪装关 / Gemini 豁免时，不再只是「不装 hook」。
+            // 其他同作用域模块（如 Shadow）仍可能改语言读数，造成
+            // Locale 与 Configuration 不一致 → Gemini Recreate 死循环黑屏闪烁，
+            // 或界面被强制成英文。这里以最高优先级把语言读数钉回系统语言，
+            // 保证各出口一致；不引入任何伪装语言。
+            hookPinSystemLocale(cl);
         }
         if (cfg.timezoneEnabled) {
             hookTimeZone(cfg);
@@ -105,6 +112,12 @@ public class HookEntry implements IXposedHookLoadPackage {
                     MODULE_PACKAGE, RegionConfig.PREFS_NAME);
             prefs.makeWorldReadable();
             prefs.reload();
+            // v2.0：配置文件读不到时 getAll 为空（部分 ROM 上目标进程
+            // 读不了模块的 shared_prefs）。此时绝不能回退到「美国+语言开」
+            // 把界面强制成英文——走 fail-safe 默认（语言关）。
+            if (prefs.getAll() == null || prefs.getAll().isEmpty()) {
+                return RegionConfig.defaults();
+            }
             // v1.0 迁移：只有旧 preset_id 时用它当国家
             String country = prefs.getString(RegionConfig.KEY_COUNTRY, null);
             if (country == null) {
@@ -206,8 +219,12 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
     private void replace(Class<?> clazz, String method, final Object value) {
+        replace(clazz, method, value, XC_MethodHook.PRIORITY_DEFAULT);
+    }
+
+    private void replace(Class<?> clazz, String method, final Object value, int priority) {
         try {
-            XposedHelpers.findAndHookMethod(clazz, method, new XC_MethodHook() {
+            XposedHelpers.findAndHookMethod(clazz, method, new XC_MethodHook(priority) {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
@@ -273,12 +290,57 @@ public class HookEntry implements IXposedHookLoadPackage {
         return new LocaleList(list.toArray(new Locale[0]));
     }
 
+    /**
+     * 读真实系统语言：优先 persist.sys.locale 系统属性（绕开 Locale 类
+     * 可能已被其他模块 hook 的读数），失败再退回 LocaleList.getDefault。
+     */
+    private LocaleList readSystemLocaleList() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Object v = sp.getMethod("get", String.class, String.class)
+                    .invoke(null, "persist.sys.locale", "");
+            if (v instanceof String && ((String) v).length() > 0) {
+                String tag = ((String) v).replace('_', '-');
+                Locale loc = Locale.forLanguageTag(tag);
+                if (loc != null && loc.getLanguage().length() > 0) {
+                    return new LocaleList(loc);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            LocaleList def = LocaleList.getDefault();
+            if (def != null && !def.isEmpty()) {
+                return def;
+            }
+        } catch (Throwable ignored) {
+        }
+        return new LocaleList(Locale.getDefault());
+    }
+
+    /**
+     * v2.0：把语言各出口钉回系统语言（最高优先级，after 钩子最后发言）。
+     * 用于语言伪装关闭与 Gemini 豁免两种情形，防其他模块改语言造成
+     * 读数不一致（Recreate 死循环）或强制英文。
+     */
+    private void hookPinSystemLocale(ClassLoader cl) {
+        LocaleList sysList = readSystemLocaleList();
+        Locale primary = sysList.get(0);
+        installLocaleHooks(cl, primary, sysList, XC_MethodHook.PRIORITY_HIGHEST);
+    }
+
     private void hookLocaleAndConfiguration(ClassLoader cl,
                                             final RegionConfig.Resolved cfg) {
         final Locale primary = cfg.toLocale();
         final LocaleList fakeList = buildLocaleList(primary);
+        installLocaleHooks(cl, primary, fakeList, XC_MethodHook.PRIORITY_DEFAULT);
+    }
+
+    private void installLocaleHooks(ClassLoader cl, final Locale primary,
+                                    final LocaleList fakeList, int priority) {
         try {
-            XposedHelpers.findAndHookMethod(Locale.class, "getDefault", new XC_MethodHook() {
+            XposedHelpers.findAndHookMethod(Locale.class, "getDefault",
+                    new XC_MethodHook(priority) {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
@@ -291,7 +353,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         }
         try {
             XposedHelpers.findAndHookMethod(Locale.class, "getDefault",
-                    Locale.Category.class, new XC_MethodHook() {
+                    Locale.Category.class, new XC_MethodHook(priority) {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
@@ -304,14 +366,14 @@ public class HookEntry implements IXposedHookLoadPackage {
         }
         try {
             Class<?> llClass = XposedHelpers.findClass("android.os.LocaleList", cl);
-            replace(llClass, "getDefault", fakeList);
-            replace(llClass, "getAdjustedDefault", fakeList);
+            replace(llClass, "getDefault", fakeList, priority);
+            replace(llClass, "getAdjustedDefault", fakeList, priority);
         } catch (Throwable ignored) {
         }
         try {
             Class<?> cfgClass = XposedHelpers.findClass(
                     "android.content.res.Configuration", cl);
-            XposedHelpers.findAndHookMethod(cfgClass, "getLocales", new XC_MethodHook() {
+            XposedHelpers.findAndHookMethod(cfgClass, "getLocales", new XC_MethodHook(priority) {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
@@ -329,7 +391,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         }
         try {
             Class<?> resClass = XposedHelpers.findClass("android.content.res.Resources", cl);
-            XposedHelpers.findAndHookMethod(resClass, "getConfiguration", new XC_MethodHook() {
+            XposedHelpers.findAndHookMethod(resClass, "getConfiguration", new XC_MethodHook(priority) {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
