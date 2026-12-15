@@ -450,6 +450,27 @@ public class HookEntry implements IXposedHookLoadPackage {
             });
         } catch (Throwable ignored) {
         }
+        try {
+            // v2.2：ICU ULocale 出口。谷歌应用大量走 ICU 读默认语言，
+            // 只改 java.util.Locale 会漏掉这一路，与其他出口不一致。
+            Class<?> ul = XposedHelpers.findClass("android.icu.util.ULocale", cl);
+            final Object fakeULocale = ul.getMethod("forLocale", Locale.class)
+                    .invoke(null, primary);
+            replace(ul, "getDefault", fakeULocale, priority);
+            try {
+                Class<?> cat = XposedHelpers.findClass(
+                        "android.icu.util.ULocale$Category", cl);
+                XposedHelpers.findAndHookMethod(ul, "getDefault", cat,
+                        new XC_MethodHook(priority) {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        param.setResult(fakeULocale);
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     // ---------------- TimeZone（城市级，v1.6） ----------------
@@ -479,6 +500,24 @@ public class HookEntry implements IXposedHookLoadPackage {
                             }
                         }
                     });
+        } catch (Throwable ignored) {
+        }
+        try {
+            // v2.2：ICU TimeZone 出口，与 java.util.TimeZone 同步伪装
+            Class<?> itz = Class.forName("android.icu.util.TimeZone");
+            final Object fakeItz = itz.getMethod("getTimeZone", String.class)
+                    .invoke(null, cfg.timeZoneId);
+            XposedHelpers.findAndHookMethod(itz, "getDefault", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        param.setResult(fakeItz.getClass()
+                                .getMethod("clone").invoke(fakeItz));
+                    } catch (Throwable ignored) {
+                        param.setResult(fakeItz);
+                    }
+                }
+            });
         } catch (Throwable ignored) {
         }
     }

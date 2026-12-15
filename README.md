@@ -17,6 +17,16 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
 
+## v2.2 更新
+
+- **谷歌账号语言集成**：语言与时区卡新增「谷歌账号语言」行。账号语言是
+  服务器端设置，本地 hook 改不了，Gemini 界面文案按账号语言下发；
+  点「去设置」直达 myaccount.google.com/language，改成与所选地区一致
+  （如 en-US），改完强停 Gemini 生效。
+- **ICU 出口补齐**：新增 `android.icu.util.ULocale.getDefault` 与
+  `android.icu.util.TimeZone.getDefault` 伪装，谷歌应用走 ICU 读语言/时区
+  时不再漏出系统值。
+
 ## v2.1 更新
 
 - **Gemini 语言与地区一致**：Gemini 两个包（bard / googlequicksearchbox）

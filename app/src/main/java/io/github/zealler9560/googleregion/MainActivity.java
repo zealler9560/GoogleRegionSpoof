@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.net.Uri;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
@@ -365,6 +366,42 @@ public class MainActivity extends Activity {
         });
         zoneRow.addView(zoneChange);
         card.addView(zoneRow, zoneLp);
+
+        // v2.2：谷歌账号语言集成。账号语言是服务器端设置，本地 hook
+        // 改不了，Gemini 等应用的界面文案会按账号语言下发；这里给出
+        // 直达入口，点开后把账号语言改成与所选地区一致（如 en-US）。
+        LinearLayout acctRow = new LinearLayout(this);
+        acctRow.setOrientation(LinearLayout.HORIZONTAL);
+        acctRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams acctLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acctLp.topMargin = dp(12);
+        LinearLayout acctTexts = new LinearLayout(this);
+        acctTexts.setOrientation(LinearLayout.VERTICAL);
+        acctTexts.addView(text("谷歌账号语言", 15, theme.text, false));
+        acctTexts.addView(text("账号语言存在谷歌服务器上，模块改不了；Gemini 界面文案按账号语言下发。"
+                + "点右侧直达设置页，改成与所选地区一致（当前建议 "
+                + cfg.effectiveLocaleTag() + "），改完强停 Gemini 生效",
+                12, theme.subText, false));
+        acctRow.addView(acctTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView acctGo = text("去设置", 15, theme.accent, true);
+        acctGo.setPadding(dp(12), dp(8), dp(4), dp(8));
+        acctGo.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://myaccount.google.com/language")));
+                } catch (Throwable t) {
+                    Toast.makeText(MainActivity.this,
+                            "打不开浏览器，请手动访问 myaccount.google.com/language",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        acctRow.addView(acctGo);
+        card.addView(acctRow, acctLp);
         return withTopMargin(card, 12);
     }
 
