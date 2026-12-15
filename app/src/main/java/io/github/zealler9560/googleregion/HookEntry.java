@@ -54,14 +54,20 @@ public class HookEntry implements IXposedHookLoadPackage {
 
         hookTelephony(cl, cfg);
         hookSubscriptionInfo(cl, cfg);
-        if (cfg.localeEnabled && !isLocaleExempt(lpparam.packageName)) {
+        if (cfg.localeEnabled && isLocaleExempt(lpparam.packageName)) {
+            // v2.1：Gemini 两个包不再豁免语言伪装、也不再钉回系统语言。
+            // 钉系统语言与 Shadow 改写的伪装语言在未覆盖出口上打架，
+            // 仍会 Recreate 闪烁，且界面语言与所选地区不一致。
+            // 改为最高优先级把全部语言出口钉到所选地区的语言
+            // （如美国 en-US，单条列表不带系统语言回退），
+            // 与时区/SIM/WiFi 同属一个地区且各出口一致。
+            hookPinSpoofLocale(cl, cfg);
+        } else if (cfg.localeEnabled) {
             hookLocaleAndConfiguration(cl, cfg);
         } else {
-            // v2.0：语言伪装关 / Gemini 豁免时，不再只是「不装 hook」。
-            // 其他同作用域模块（如 Shadow）仍可能改语言读数，造成
-            // Locale 与 Configuration 不一致 → Gemini Recreate 死循环黑屏闪烁，
-            // 或界面被强制成英文。这里以最高优先级把语言读数钉回系统语言，
-            // 保证各出口一致；不引入任何伪装语言。
+            // 语言伪装关时以最高优先级把语言读数钉回系统语言，
+            // 防其他同作用域模块（如 Shadow）改语言造成读数不一致
+            // → Recreate 死循环或界面被强制成英文。
             hookPinSystemLocale(cl);
         }
         if (cfg.timezoneEnabled) {
@@ -329,6 +335,19 @@ public class HookEntry implements IXposedHookLoadPackage {
         installLocaleHooks(cl, primary, sysList, XC_MethodHook.PRIORITY_HIGHEST);
     }
 
+    /**
+     * v2.1：Gemini 两个包专用——最高优先级把全部语言出口钉到
+     * 所选地区的语言，单条 LocaleList（不带系统语言回退），
+     * 避免任一出口读到系统/其他模块改写的语言而判定「语言变了」
+     * 反复 Recreate。语言伪装关闭时不走这里（钉回系统语言）。
+     */
+    private void hookPinSpoofLocale(ClassLoader cl,
+                                    final RegionConfig.Resolved cfg) {
+        Locale primary = cfg.toLocale();
+        installLocaleHooks(cl, primary, new LocaleList(primary),
+                XC_MethodHook.PRIORITY_HIGHEST);
+    }
+
     private void hookLocaleAndConfiguration(ClassLoader cl,
                                             final RegionConfig.Resolved cfg) {
         final Locale primary = cfg.toLocale();
@@ -382,6 +401,29 @@ public class HookEntry implements IXposedHookLoadPackage {
                         if (result instanceof LocaleList
                                 && !((LocaleList) result).isEmpty()) {
                             param.setResult(fakeList);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            // v2.1：Configuration 拷贝构造时直接改字段本身，
+            // 防绕过 getLocales 直读字段的出口（如 AppCompat 语言判定）
+            // 读到系统/其他模块的语言，与其他出口不一致而 Recreate。
+            Class<?> cfgClass = XposedHelpers.findClass(
+                    "android.content.res.Configuration", cl);
+            XposedHelpers.findAndHookConstructor(cfgClass, cfgClass,
+                    new XC_MethodHook(priority) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Configuration c = (Configuration) param.thisObject;
+                        LocaleList cur = c.getLocales();
+                        if (cur != null && !cur.isEmpty()
+                                && !fakeList.equals(cur)) {
+                            c.setLocales(fakeList);
                         }
                     } catch (Throwable ignored) {
                     }
