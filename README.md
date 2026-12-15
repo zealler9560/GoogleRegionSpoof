@@ -17,6 +17,13 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
 
+## v2.4 更新
+
+- **LocaleManager 出口**：新增 `LocaleManager.getApplicationLocales /
+  getSystemLocales` 与 AppCompat `getApplicationLocales` 伪装。
+  Gemini 主屏冷启动仍黑白闪（Recreate old locale 循环），
+  判定语言时漏了这一路出口；补齐后副屏实测只重建 1 次。
+
 ## v2.3 更新
 
 - **配置通道修复（语言开关不生效根源）**：部分 ROM 上目标进程读不了

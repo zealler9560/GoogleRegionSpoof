@@ -566,6 +566,25 @@ public class HookEntry implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
         try {
+            // v2.4：LocaleManager 出口。Gemini 用它读 per-app 语言判定
+            // 是否 Recreate，只改 Locale/Configuration 出口漏了这一路。
+            Class<?> lm = XposedHelpers.findClass("android.app.LocaleManager", cl);
+            replace(lm, "getApplicationLocales", fakeList, priority);
+            replace(lm, "getSystemLocales", fakeList, priority);
+        } catch (Throwable ignored) {
+        }
+        try {
+            // v2.4：AppCompat per-app 语言出口（若应用打包了 AppCompat）
+            Class<?> acd = XposedHelpers.findClass(
+                    "androidx.appcompat.app.AppCompatDelegate", cl);
+            Class<?> lll = XposedHelpers.findClass(
+                    "androidx.core.os.LocaleListCompat", cl);
+            Object fakeCompat = lll.getMethod("create", Locale[].class)
+                    .invoke(null, (Object) new Locale[]{primary});
+            replace(acd, "getApplicationLocales", fakeCompat, priority);
+        } catch (Throwable ignored) {
+        }
+        try {
             // v2.3：资源加载出口。Gemini/Google 界面文案按 ResourcesImpl
             // 里的 Configuration 选语言，只改 getLocales 出口不够，
             // 资源表仍按系统 zh 加载。更新配置时直接换成伪装语言。
