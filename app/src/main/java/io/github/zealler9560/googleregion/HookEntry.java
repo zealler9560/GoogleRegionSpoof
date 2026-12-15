@@ -1128,6 +1128,59 @@ public class HookEntry implements IXposedHookLoadPackage {
                     });
         } catch (Throwable ignored) {
         }
+        hookWifiInfoExtras(ap);
+    }
+
+    /**
+     * v2.6：兜住 WiFi 广播 Intent extra 这条路。GMS 的
+     * WifiConnectionHelper$NetworkStateChangedReceiver 从 STATE_CHANGE
+     * 广播里取 WifiInfo（EXTRA_WIFI_INFO="wifiInfo"）直接读 getBSSID()，
+     * 其他同作用域模块（如 Shadow/GlobalTraveling）把 extra 弄成 null 时
+     * GMS 主进程空指针崩溃重启，账号管理页误报「您没有联网」。
+     * getConnectionInfo 的兜底覆盖不到广播 extra，这里以最高优先级
+     * 接管 Intent/Bundle 取 Parcelable 的出口：key 为 wifiInfo 时
+     * null 换假 WifiInfo、非 null 就地改写，与连接信息读数自洽。
+     */
+    private void hookWifiInfoExtras(final RegionData.WifiProfile ap) {
+        XC_MethodHook hook = new XC_MethodHook(XC_MethodHook.PRIORITY_HIGHEST) {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                try {
+                    if (param.args == null || param.args.length == 0
+                            || !"wifiInfo".equals(param.args[0])) {
+                        return;
+                    }
+                    Object result = param.getResult();
+                    if (result == null) {
+                        Object fake = buildFakeWifiInfo(ap);
+                        if (fake != null) {
+                            param.setResult(fake);
+                        }
+                    } else if ("android.net.wifi.WifiInfo"
+                            .equals(result.getClass().getName())) {
+                        mutateWifiInfo(result, ap);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        String[][] targets = {
+                {"android.content.Intent", "getParcelableExtra"},
+                {"android.os.Bundle", "getParcelable"},
+        };
+        for (String[] t : targets) {
+            try {
+                Class<?> c = Class.forName(t[0]);
+                XposedHelpers.findAndHookMethod(c, t[1], String.class, hook);
+            } catch (Throwable ignored) {
+            }
+            try {
+                Class<?> c = Class.forName(t[0]);
+                XposedHelpers.findAndHookMethod(c, t[1],
+                        String.class, Class.class, hook);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     /** 构造一个字段完整的假 WifiInfo；构造失败返回 null（调用方放行原结果）。 */

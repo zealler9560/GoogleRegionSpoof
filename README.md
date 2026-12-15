@@ -17,6 +17,15 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
 
+## v2.6 更新
+
+- **WiFi 广播 extra 兜底**：GMS 从 STATE_CHANGE 广播取 WifiInfo
+  （EXTRA_WIFI_INFO）直接读 BSSID，其他同作用域模块把 extra 弄成
+  null 时 GMS 空指针崩溃重启，账号管理页误报「您没有联网」。
+  新增 Intent/Bundle 取 Parcelable 出口的最高优先级兜底：
+  wifiInfo 为 null 时换构造的假 WifiInfo，非 null 就地改写，
+  与 getConnectionInfo 读数自洽。
+
 ## v2.5 更新
 
 - **Gemini 语言入口**：语言与时区卡新增「Gemini 语言」行。Gemini
