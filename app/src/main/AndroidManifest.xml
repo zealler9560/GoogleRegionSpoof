@@ -24,6 +24,11 @@
             android:exported="false"
             android:label="设置" />
 
+        <provider
+            android:name=".ConfigProvider"
+            android:authorities="io.github.zealler9560.googleregion.config"
+            android:exported="true" />
+
         <!-- LSPosed / Xposed 模块声明 -->
         <meta-data
             android:name="xposedmodule"

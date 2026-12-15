@@ -17,6 +17,16 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
 
+## v2.3 更新
+
+- **配置通道修复（语言开关不生效根源）**：部分 ROM 上目标进程读不了
+  模块 shared_prefs（SELinux 拦截），XSharedPreferences 拿到空表后
+  走 fail-safe 默认（语言关），界面永远中文。新增 ConfigProvider，
+  目标进程 Application.attach 后经 Binder 拿真实配置再补装
+  语言/时区 hook。实测 Google 设置界面已变英文。
+- **资源层语言出口**：新增 ResourcesImpl.updateConfiguration 与
+  ContextWrapper.attachBaseContext 包装，资源表按伪装语言加载。
+
 ## v2.2 更新
 
 - **谷歌账号语言集成**：语言与时区卡新增「谷歌账号语言」行。账号语言是

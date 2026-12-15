@@ -44,12 +44,19 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     private static final String MODULE_PACKAGE = "io.github.zealler9560.googleregion";
 
+    private boolean configReadable = false;
+
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (!isTarget(lpparam.packageName)) {
             return;
         }
-        RegionConfig.Resolved cfg = loadConfig(lpparam.packageName);
+        final RegionConfig.Resolved cfg = loadConfig(lpparam.packageName);
+        XposedBridge.log("GoogleRegionSpoof loaded pkg=" + lpparam.packageName
+                + " proc=" + lpparam.processName
+                + " localeEnabled=" + cfg.localeEnabled
+                + " locale=" + cfg.effectiveLocaleTag()
+                + " tz=" + cfg.timeZoneId);
         ClassLoader cl = lpparam.classLoader;
 
         hookTelephony(cl, cfg);
@@ -64,7 +71,7 @@ public class HookEntry implements IXposedHookLoadPackage {
             hookPinSpoofLocale(cl, cfg);
         } else if (cfg.localeEnabled) {
             hookLocaleAndConfiguration(cl, cfg);
-        } else {
+        } else if (configReadable) {
             // 语言伪装关时以最高优先级把语言读数钉回系统语言，
             // 防其他同作用域模块（如 Shadow）改语言造成读数不一致
             // → Recreate 死循环或界面被强制成英文。
@@ -72,6 +79,11 @@ public class HookEntry implements IXposedHookLoadPackage {
         }
         if (cfg.timezoneEnabled) {
             hookTimeZone(cfg);
+        }
+        if (!configReadable) {
+            // v2.3：shared_prefs 读不到时，Application.attach 后经
+            // ConfigProvider 拿真实配置，再补装语言/时区 hook。
+            hookDeferredConfig(lpparam, cl);
         }
         hookSystemProperties(cl, cfg);
         boolean purifyGms = cfg.envPurifyEnabled
@@ -111,6 +123,108 @@ public class HookEntry implements IXposedHookLoadPackage {
                 || "com.android.chrome".equals(pkg);
     }
 
+
+    /** 配置文件读不到时的兜底通道：attach 后 query 模块 ConfigProvider。 */
+    private void hookDeferredConfig(final XC_LoadPackage.LoadPackageParam lpparam,
+                                    final ClassLoader cl) {
+        try {
+            Class<?> app = XposedHelpers.findClass("android.app.Application", cl);
+            Class<?> ctx = XposedHelpers.findClass("android.content.Context", cl);
+            XposedHelpers.findAndHookMethod(app, "attach", ctx, new XC_MethodHook() {
+                private boolean done = false;
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (done) {
+                        return;
+                    }
+                    done = true;
+                    try {
+                        android.content.Context context =
+                                (android.content.Context) param.args[0];
+                        java.util.Map<String, String> map =
+                                new java.util.HashMap<String, String>();
+                        android.database.Cursor cursor = context.getContentResolver()
+                                .query(android.net.Uri.parse("content://"
+                                        + ConfigProvider.AUTHORITY + "/config"),
+                                        null, null, null, null);
+                        if (cursor != null) {
+                            while (cursor.moveToNext()) {
+                                map.put(cursor.getString(0), cursor.getString(1));
+                            }
+                            cursor.close();
+                        }
+                        if (map.isEmpty()) {
+                            return;
+                        }
+                        RegionConfig.Resolved real = resolveFromMap(
+                                lpparam.packageName, map);
+                        XposedBridge.log("GoogleRegionSpoof deferred cfg pkg="
+                                + lpparam.packageName
+                                + " localeEnabled=" + real.localeEnabled
+                                + " locale=" + real.effectiveLocaleTag());
+                        if (real.localeEnabled
+                                && isLocaleExempt(lpparam.packageName)) {
+                            hookPinSpoofLocale(cl, real);
+                        } else if (real.localeEnabled) {
+                            hookLocaleAndConfiguration(cl, real);
+                        }
+                        if (real.timezoneEnabled) {
+                            hookTimeZone(real);
+                        }
+                    } catch (Throwable t) {
+                        XposedBridge.log("GoogleRegionSpoof deferred cfg failed: " + t);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private RegionConfig.Resolved resolveFromMap(String pkg,
+                                                 java.util.Map<String, String> m) {
+        String country = m.containsKey(RegionConfig.KEY_COUNTRY)
+                ? m.get(RegionConfig.KEY_COUNTRY) : "us";
+        String profileCountry = RegionConfig.parseAppProfiles(
+                m.containsKey(RegionConfig.KEY_APP_PROFILES)
+                        ? m.get(RegionConfig.KEY_APP_PROFILES) : "").get(pkg);
+        if (profileCountry != null && !profileCountry.equals(country)) {
+            return RegionConfig.resolve(profileCountry, null, null,
+                    bool(m, RegionConfig.KEY_GPS_ENABLED, false),
+                    bool(m, RegionConfig.KEY_WIFI_ENABLED, true),
+                    bool(m, RegionConfig.KEY_LOCALE_ENABLED, true),
+                    bool(m, RegionConfig.KEY_TIMEZONE_ENABLED, true),
+                    bool(m, RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
+                    null, null, str(m, RegionConfig.KEY_LOCALE_TAG), null, "",
+                    str(m, RegionConfig.KEY_WIFI_BRAND),
+                    str(m, RegionConfig.KEY_WIFI_SSID));
+        }
+        return RegionConfig.resolve(country,
+                m.get(RegionConfig.KEY_CARRIER_NUMERIC),
+                m.get(RegionConfig.KEY_GPS_CITY),
+                bool(m, RegionConfig.KEY_GPS_ENABLED, false),
+                bool(m, RegionConfig.KEY_WIFI_ENABLED, true),
+                bool(m, RegionConfig.KEY_LOCALE_ENABLED, true),
+                bool(m, RegionConfig.KEY_TIMEZONE_ENABLED, true),
+                bool(m, RegionConfig.KEY_ENV_PURIFY_ENABLED, false),
+                m.get(RegionConfig.KEY_GPS_LAT),
+                m.get(RegionConfig.KEY_GPS_LNG),
+                str(m, RegionConfig.KEY_LOCALE_TAG),
+                m.get(RegionConfig.KEY_CARRIER_NAME),
+                str(m, RegionConfig.KEY_TIMEZONE_ID),
+                str(m, RegionConfig.KEY_WIFI_BRAND),
+                str(m, RegionConfig.KEY_WIFI_SSID));
+    }
+
+    private static boolean bool(java.util.Map<String, String> m, String k,
+                                boolean def) {
+        return m.containsKey(k) ? Boolean.parseBoolean(m.get(k)) : def;
+    }
+
+    private static String str(java.util.Map<String, String> m, String k) {
+        return m.containsKey(k) ? m.get(k) : "";
+    }
+
     /** 读设置界面保存的配置（分开的键）；任何失败逐项回退默认（美国/T-Mobile）。 */
     private RegionConfig.Resolved loadConfig(String pkg) {
         try {
@@ -124,6 +238,7 @@ public class HookEntry implements IXposedHookLoadPackage {
             if (prefs.getAll() == null || prefs.getAll().isEmpty()) {
                 return RegionConfig.defaults();
             }
+            configReadable = true;
             // v1.0 迁移：只有旧 preset_id 时用它当国家
             String country = prefs.getString(RegionConfig.KEY_COUNTRY, null);
             if (country == null) {
@@ -443,6 +558,56 @@ public class HookEntry implements IXposedHookLoadPackage {
                             Configuration copy = new Configuration((Configuration) result);
                             copy.setLocales(fakeList);
                             param.setResult(copy);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            // v2.3：资源加载出口。Gemini/Google 界面文案按 ResourcesImpl
+            // 里的 Configuration 选语言，只改 getLocales 出口不够，
+            // 资源表仍按系统 zh 加载。更新配置时直接换成伪装语言。
+            Class<?> impl = XposedHelpers.findClass(
+                    "android.content.res.ResourcesImpl", cl);
+            XposedHelpers.findAndHookMethod(impl, "updateConfiguration",
+                    Configuration.class, android.util.DisplayMetrics.class,
+                    new XC_MethodHook(priority) {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.args != null && param.args.length > 0
+                                && param.args[0] instanceof Configuration) {
+                            Configuration c = new Configuration(
+                                    (Configuration) param.args[0]);
+                            c.setLocales(fakeList);
+                            param.args[0] = c;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            // v2.3：attachBaseContext 包装，Activity/Application 拿到的
+            // Context 从源头就是伪装语言配置。
+            Class<?> wrapper = XposedHelpers.findClass(
+                    "android.content.ContextWrapper", cl);
+            Class<?> ctx = XposedHelpers.findClass("android.content.Context", cl);
+            XposedHelpers.findAndHookMethod(wrapper, "attachBaseContext", ctx,
+                    new XC_MethodHook(priority) {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        android.content.Context base =
+                                (android.content.Context) param.args[0];
+                        Configuration c = new Configuration(
+                                base.getResources().getConfiguration());
+                        if (!fakeList.equals(c.getLocales())) {
+                            c.setLocales(fakeList);
+                            param.args[0] = base.createConfigurationContext(c);
                         }
                     } catch (Throwable ignored) {
                     }
