@@ -17,6 +17,13 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
 
+## v2.5 更新
+
+- **Gemini 语言入口**：语言与时区卡新增「Gemini 语言」行。Gemini
+  界面/语音语言是它自己设置里的「主要语言」（Gemini 设置 →
+  Voice → Languages），不跟本地伪装、也不跟账号语言；
+  点「去设置」直达 Gemini 设置页改成与所选地区一致。
+
 ## v2.4 更新
 
 - **LocaleManager 出口**：新增 `LocaleManager.getApplicationLocales /

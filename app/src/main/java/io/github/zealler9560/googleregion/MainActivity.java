@@ -402,6 +402,51 @@ public class MainActivity extends Activity {
         });
         acctRow.addView(acctGo);
         card.addView(acctRow, acctLp);
+
+        // v2.5：Gemini 语言单独设置。Gemini 界面/语音语言不吃本地
+        // locale，也不吃账号语言，是它自己设置里的「主要语言」
+        // （Gemini 设置 → Voice → Languages），服务器端保存。
+        LinearLayout gemRow = new LinearLayout(this);
+        gemRow.setOrientation(LinearLayout.HORIZONTAL);
+        gemRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams gemLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gemLp.topMargin = dp(12);
+        LinearLayout gemTexts = new LinearLayout(this);
+        gemTexts.setOrientation(LinearLayout.VERTICAL);
+        gemTexts.addView(text("Gemini 语言", 15, theme.text, false));
+        gemTexts.addView(text("Gemini 界面语言单独设置，不跟本地伪装和账号语言："
+                + "点右侧打开 Gemini 设置，进 Voice → Languages，"
+                + "把主要语言改成与所选地区一致（当前建议 "
+                + cfg.effectiveLocaleTag() + "）",
+                12, theme.subText, false));
+        gemRow.addView(gemTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView gemGo = text("去设置", 15, theme.accent, true);
+        gemGo.setPadding(dp(12), dp(8), dp(4), dp(8));
+        gemGo.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    Intent i = new Intent();
+                    i.setClassName("com.google.android.googlequicksearchbox",
+                            "com.google.android.apps.search.assistant.surfaces.voice.robin.ui.settings.ace.AceSettingsGatewayActivity");
+                    startActivity(i);
+                } catch (Throwable t) {
+                    try {
+                        Intent launch = getPackageManager()
+                                .getLaunchIntentForPackage(
+                                        "com.google.android.apps.bard");
+                        if (launch != null) {
+                            startActivity(launch);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
+        gemRow.addView(gemGo);
+        card.addView(gemRow, gemLp);
         return withTopMargin(card, 12);
     }
 
