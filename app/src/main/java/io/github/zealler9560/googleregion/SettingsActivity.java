@@ -10,8 +10,10 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 /**
@@ -21,6 +23,7 @@ import android.widget.TextView;
 public class SettingsActivity extends Activity {
 
     private UiTheme theme;
+    private boolean checkingUpdate = false;
 
     private static final String[] THEME_LABELS = {"跟随系统", "浅色模式", "深色模式"};
 
@@ -29,6 +32,12 @@ public class SettingsActivity extends Activity {
         super.onCreate(savedInstanceState);
         theme = UiTheme.load(this);
         buildUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        UpdateChecker.resumePendingInstallIfAllowed(this);
     }
 
     private void buildUi() {
@@ -161,6 +170,81 @@ public class SettingsActivity extends Activity {
         }
         row.addView(text(version, 14, theme.subText, false));
         card.addView(row, lp);
+
+        // 手动检查更新行
+        LinearLayout checkRow = new LinearLayout(this);
+        checkRow.setOrientation(LinearLayout.HORIZONTAL);
+        checkRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        checkLp.topMargin = dp(12);
+        checkRow.addView(text("检查更新", 14, theme.text, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView checkStatus = text(checkingUpdate ? "检查中..." : "立即检查", 13, theme.accent, false);
+        checkRow.addView(checkStatus);
+        checkRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (checkingUpdate) {
+                    return;
+                }
+                checkingUpdate = true;
+                checkStatus.setText("检查中...");
+                UpdateChecker.checkLatest(SettingsActivity.this, true,
+                        new UpdateChecker.CheckCallback() {
+                            @Override
+                            public void onUpdateAvailable(UpdateChecker.ReleaseInfo info) {
+                                checkingUpdate = false;
+                                checkStatus.setText("发现 " + info.tagName);
+                                UpdateChecker.showUpdateDialog(SettingsActivity.this, info, null);
+                            }
+
+                            @Override
+                            public void onUpToDate(String latestTag) {
+                                checkingUpdate = false;
+                                checkStatus.setText("已是最新");
+                                Toast.makeText(SettingsActivity.this,
+                                        "当前已是最新版本（" + latestTag + "）",
+                                        Toast.LENGTH_SHORT).show();
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                checkingUpdate = false;
+                                checkStatus.setText("重试");
+                                Toast.makeText(SettingsActivity.this,
+                                        "检查更新失败（" + message + "），可点击下方 Releases 查看",
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        });
+            }
+        });
+        card.addView(checkRow, checkLp);
+
+        // 启动时自动检查更新开关
+        LinearLayout autoRow = new LinearLayout(this);
+        autoRow.setOrientation(LinearLayout.HORIZONTAL);
+        autoRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        autoLp.topMargin = dp(12);
+        LinearLayout autoTexts = new LinearLayout(this);
+        autoTexts.setOrientation(LinearLayout.VERTICAL);
+        autoTexts.addView(text("启动时自动检查更新", 14, theme.text, false));
+        autoTexts.addView(text("每 12 小时静默检查一次 GitHub Releases，有新版时主页提示",
+                12, theme.subText, false));
+        autoRow.addView(autoTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch autoSw = new Switch(this);
+        autoSw.setChecked(Prefs.isAutoUpdateEnabled(this));
+        autoSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                Prefs.saveAutoUpdateEnabled(SettingsActivity.this, isChecked);
+            }
+        });
+        autoRow.addView(autoSw);
+        card.addView(autoRow, autoLp);
 
         LinearLayout repoRow = new LinearLayout(this);
         repoRow.setOrientation(LinearLayout.HORIZONTAL);

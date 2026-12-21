@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     private String themeSignature;
     private LinearLayout root;      // ScrollView 里的纵向容器
     private boolean valuesExpanded = false;
+    private UpdateChecker.ReleaseInfo availableUpdate;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,18 +47,46 @@ public class MainActivity extends Activity {
         theme = UiTheme.load(this);
         themeSignature = signature();
         buildUi();
+        maybeAutoCheckUpdate();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         Prefs.makeWorldReadable(this);
+        UpdateChecker.resumePendingInstallIfAllowed(this);
         // 在设置页改了外观/主题色，回来立即生效
         if (!signature().equals(themeSignature)) {
             recreate();
             return;
         }
         refresh();
+    }
+
+    private void maybeAutoCheckUpdate() {
+        if (!UpdateChecker.shouldAutoCheck(this)) {
+            return;
+        }
+        UpdateChecker.checkLatest(this, false, new UpdateChecker.CheckCallback() {
+            @Override
+            public void onUpdateAvailable(UpdateChecker.ReleaseInfo info) {
+                String ignored = Prefs.getIgnoredUpdateTag(MainActivity.this);
+                if (info.version.equals(ignored)) {
+                    return;
+                }
+                availableUpdate = info;
+                refresh();
+            }
+
+            @Override
+            public void onUpToDate(String latestTag) {
+            }
+
+            @Override
+            public void onError(String message) {
+                // 启动自动检查失败静默忽略，避免无代理直连 GitHub 弹出打扰提示
+            }
+        });
     }
 
     private String signature() {
@@ -92,6 +121,10 @@ public class MainActivity extends Activity {
         RegionConfig.Resolved cfg = Prefs.current(this);
 
         root.addView(statusCard(cfg));
+        if (availableUpdate != null
+                && !availableUpdate.version.equals(Prefs.getIgnoredUpdateTag(this))) {
+            root.addView(updateBannerCard(availableUpdate));
+        }
         root.addView(regionCard(cfg));
         root.addView(carrierSection(cfg));
         root.addView(localeCard(cfg));
@@ -140,6 +173,47 @@ public class MainActivity extends Activity {
         });
         card.addView(kill);
         return withTopMargin(card, 0);
+    }
+
+    private View updateBannerCard(final UpdateChecker.ReleaseInfo info) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(12), dp(16), dp(12));
+        card.setBackground(roundRect(theme.accentSoft, theme.accent, 1, 14));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(text("✨ 发现新版本 " + info.tagName, 15, theme.text, true));
+        TextView sub = text("点击查看更新说明并直接下载安装（失败自动跳转浏览器）", 12, theme.subText, false);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(3);
+        texts.addView(sub, subLp);
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView action = text("更新", 15, theme.accent, true);
+        action.setPadding(dp(10), dp(4), dp(0), dp(4));
+        row.addView(action);
+        card.addView(row);
+
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                UpdateChecker.showUpdateDialog(MainActivity.this, info, new Runnable() {
+                    @Override
+                    public void run() {
+                        availableUpdate = null;
+                        refresh();
+                    }
+                });
+            }
+        });
+        return withTopMargin(card, 12);
     }
 
     private View regionCard(final RegionConfig.Resolved cfg) {
