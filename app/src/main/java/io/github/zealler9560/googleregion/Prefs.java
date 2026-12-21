@@ -182,6 +182,39 @@ public final class Prefs {
         makeWorldReadable(ctx);
     }
 
+    // ---------------- 应用内更新偏好（仅模块自己用） ----------------
+
+    public static boolean isAutoUpdateEnabled(Context ctx) {
+        return get(ctx).getBoolean(RegionConfig.KEY_UI_AUTO_UPDATE, true);
+    }
+
+    public static void saveAutoUpdateEnabled(Context ctx, boolean enabled) {
+        get(ctx).edit()
+                .putBoolean(RegionConfig.KEY_UI_AUTO_UPDATE, enabled)
+                .commit();
+    }
+
+    public static long getLastUpdateCheck(Context ctx) {
+        return get(ctx).getLong(RegionConfig.KEY_UI_UPDATE_LAST_CHECK, 0L);
+    }
+
+    public static void saveLastUpdateCheck(Context ctx, long timestampMs) {
+        get(ctx).edit()
+                .putLong(RegionConfig.KEY_UI_UPDATE_LAST_CHECK, timestampMs)
+                .commit();
+    }
+
+    public static String getIgnoredUpdateTag(Context ctx) {
+        return get(ctx).getString(RegionConfig.KEY_UI_UPDATE_IGNORED, "");
+    }
+
+    public static void saveIgnoredUpdateTag(Context ctx, String normalizedVersion) {
+        get(ctx).edit()
+                .putString(RegionConfig.KEY_UI_UPDATE_IGNORED,
+                        normalizedVersion == null ? "" : normalizedVersion)
+                .commit();
+    }
+
     /** 让目标进程的 XSharedPreferences 能读到配置文件。失败不影响保存本身。 */
     public static void makeWorldReadable(Context ctx) {
         try {

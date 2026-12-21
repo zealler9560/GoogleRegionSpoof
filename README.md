@@ -17,6 +17,16 @@ SIM/网络国家码、运营商（MCC+MNC 与名称）、语言（Locale）、�
   **无法覆盖安装旧版**。请先**卸载旧版**，再安装新版，然后在 LSPosed 中**重新启用模块、
   重新勾选作用域**；旧版里选好的国家/运营商等配置**不会迁移**，请在新版里重新选择一次。
 
+## 应用内更新与官方仓库同步
+
+- **应用内检查更新与下载安装**：
+  - 启动时每 12 小时静默检查一次 `GitHub Releases`（可在「设置 → 关于」关闭自动检查或手动点击「检查更新」）；
+  - 发现新版时主页顶部显示提示条，点击可查看更新日志、忽略该版本，或直接**应用内下载 APK 并调起系统安装器**；
+  - 若下载或调起安装器失败，自动降级跳转浏览器下载；
+  - 仅使用原生 `HttpURLConnection` / `JSONObject` 与极简只读 `UpdateApkProvider`，保持零第三方依赖。
+- **自动同步至 LSPosed 官方模块仓库**：
+  - 新增 `.github/workflows/sync-xposed-repo.yml`，在发布 Release 时自动提取 APK 内的 `versionCode`/`versionName` 并按 `<versionCode>-<versionName>` 格式同步至 `Xposed-Modules-Repo/io.github.zealler9560.googleregion`（需在仓库 Secrets 配置 `XPOSED_REPO_TOKEN`；未配置时自动跳过不影响构建）。
+
 ## v2.6 更新
 
 - **WiFi 广播 extra 兜底**：GMS 从 STATE_CHANGE 广播取 WifiInfo

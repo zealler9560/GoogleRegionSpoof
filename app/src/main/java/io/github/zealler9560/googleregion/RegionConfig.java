@@ -30,6 +30,9 @@ public final class RegionConfig {
     // 界面配置（仅模块自己用）
     public static final String KEY_UI_THEME = "ui_theme";   // 0 跟随系统 / 1 浅色 / 2 深色
     public static final String KEY_UI_ACCENT = "ui_accent"; // orange/blue/green/purple/red
+    public static final String KEY_UI_AUTO_UPDATE = "ui_auto_update";             // 启动时自动检查更新（默认开）
+    public static final String KEY_UI_UPDATE_LAST_CHECK = "ui_update_last_check"; // 上次检查时间戳（ms）
+    public static final String KEY_UI_UPDATE_IGNORED = "ui_update_ignored";       // 已忽略自动提醒的版本号
 
     // v1.0 旧键，仅迁移用
     public static final String KEY_LEGACY_PRESET_ID = "preset_id";

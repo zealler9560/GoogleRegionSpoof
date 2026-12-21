@@ -1,0 +1,104 @@
+name: Sync Release to Xposed Modules Repo
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要同步的 Release tag（留空则同步最新 Release，如 v2.6）'
+        required: false
+        type: string
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check XPOSED_REPO_TOKEN secret
+        id: check
+        env:
+          XPOSED_REPO_TOKEN: ${{ secrets.XPOSED_REPO_TOKEN }}
+        run: |
+          if [ -z "$XPOSED_REPO_TOKEN" ]; then
+            echo "XPOSED_REPO_TOKEN 未配置，跳过同步到 Xposed-Modules-Repo。"
+            echo "如需启用：在仓库 Settings -> Secrets -> Actions 添加拥有 Xposed-Modules-Repo/io.github.zealler9560.googleregion 写权限的 PAT。"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download source release metadata and APK
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sync"
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          if [ -z "$TAG" ]; then
+            TAG="$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName)"
+          fi
+          echo "SOURCE_TAG=$TAG" >> "$GITHUB_ENV"
+
+          gh release view "$TAG" --repo "${{ github.repository }}" \
+            --json name,body,url > "$RUNNER_TEMP/sync/meta.json"
+          gh release download "$TAG" --repo "${{ github.repository }}" \
+            --pattern "*.apk" --dir "$RUNNER_TEMP/sync"
+
+          APK_FILE="$(ls -1 "$RUNNER_TEMP/sync"/*.apk | head -n 1)"
+          if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
+            echo "未在 Release $TAG 中找到 APK 附件" >&2
+            exit 1
+          fi
+          echo "APK_FILE=$APK_FILE" >> "$GITHUB_ENV"
+          echo "Downloaded: $APK_FILE"
+
+      - name: Extract versionCode and versionName from APK
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$AAPT2" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" >/dev/null
+            AAPT2="$SDK_ROOT/build-tools/35.0.0/aapt2"
+          fi
+          BADGING="$("$AAPT2" dump badging "$APK_FILE")"
+          VERSION_CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)"
+          VERSION_NAME="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
+          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+            echo "无法从 APK 解析 versionCode/versionName" >&2
+            exit 1
+          fi
+          XPOSED_TAG="${VERSION_CODE}-${VERSION_NAME}"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "XPOSED_TAG=$XPOSED_TAG" >> "$GITHUB_ENV"
+          echo "Resolved Xposed Repo tag: $XPOSED_TAG"
+
+      - name: Publish release to Xposed-Modules-Repo
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.XPOSED_REPO_TOKEN }}
+          TARGET_REPO: Xposed-Modules-Repo/io.github.zealler9560.googleregion
+        run: |
+          SOURCE_URL="$(jq -r '.url' "$RUNNER_TEMP/sync/meta.json")"
+          SOURCE_BODY="$(jq -r '.body // ""' "$RUNNER_TEMP/sync/meta.json")"
+          {
+            printf '%s\n' "$SOURCE_BODY"
+            printf '\n---\n自动同步自 %s\n' "$SOURCE_URL"
+          } > "$RUNNER_TEMP/sync/notes.md"
+
+          if gh release view "$XPOSED_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            echo "Release $XPOSED_TAG 已存在，更新附件与说明..."
+            gh release upload "$XPOSED_TAG" "$APK_FILE" --repo "$TARGET_REPO" --clobber
+            gh release edit "$XPOSED_TAG" --repo "$TARGET_REPO" \
+              --title "$VERSION_NAME" --notes-file "$RUNNER_TEMP/sync/notes.md"
+          else
+            echo "创建新 Release $XPOSED_TAG..."
+            gh release create "$XPOSED_TAG" "$APK_FILE" \
+              --repo "$TARGET_REPO" \
+              --target main \
+              --title "$VERSION_NAME" \
+              --notes-file "$RUNNER_TEMP/sync/notes.md"
+          fi
